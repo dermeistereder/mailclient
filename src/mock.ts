@@ -1,0 +1,206 @@
+// Beispieldaten, damit die Oberfläche auch im Browser (ohne echte Konten) angesehen werden kann.
+import type { Api } from "./api";
+import type { Account, Contact, Folder, MessageDetail, Outgoing, Scope } from "./types";
+
+const now = Math.floor(Date.now() / 1000);
+const H = 3600;
+
+const accounts: Account[] = [
+  ["Büro", "office@deine-firma.at", "#1F5FCC"],
+  ["Privat", "vorname.nachname@gmail.com", "#D9822B"],
+  ["Shop", "shop@deine-firma.at", "#2E8B57"],
+  ["Buchhaltung", "rechnung@deine-firma.at", "#8E44AD"],
+  ["Verein", "obmann@dein-verein.at", "#B03A2E"],
+  ["Info", "info@deine-firma.at", "#138D90"],
+  ["Altes Konto", "name@gmx.at", "#6B7280"],
+].map(([name, email, color], i) => ({
+  id: i + 1,
+  name,
+  email,
+  displayName: "Dein Name",
+  color,
+  imapHost: "imap.example.at",
+  imapPort: 993,
+  imapSecurity: "ssl",
+  smtpHost: "smtp.example.at",
+  smtpPort: 465,
+  smtpSecurity: "ssl",
+  username: email,
+  signature: i === 1 ? "Liebe Grüße\nDein Name" : "Mit freundlichen Grüßen\n\nDein Name\nDeine Firma · Musterstraße 1 · 1010 Wien\nTel. +43 1 234 56 78",
+  sort: i,
+  lastError: null,
+}));
+
+let folderId = 1;
+const folders: Folder[] = [];
+for (const a of accounts) {
+  const add = (path: string, name: string, role: Folder["role"]) =>
+    folders.push({ id: folderId++, accountId: a.id, path, name, role, selectable: true, delimiter: "/", unread: 0 });
+  add("INBOX", "Posteingang", "inbox");
+  add("Sent", "Gesendet", "sent");
+  add("Drafts", "Entwürfe", "drafts");
+  add("Trash", "Papierkorb", "trash");
+  if (a.id === 1) {
+    add("Projekte", "Projekte", null);
+    add("Projekte/Badsanierung Huber", "Badsanierung Huber", null);
+    add("Lieferanten", "Lieferanten", null);
+  }
+  if (a.id === 4) add("Rechnungen 2026", "Rechnungen 2026", null);
+}
+const inbox = (accId: number) => folders.find((f) => f.accountId === accId && f.role === "inbox")!.id;
+
+type M = [number, string, string, number, boolean, string, string];
+const raw: M[] = [
+  [1, "Martina Huber", "martina.huber@beispiel.at", 0.4, false, "Angebot Badsanierung", "Guten Morgen,\n\nwie besprochen schicke ich Ihnen die Maße für das Bad im ersten Stock. Die Fliesen würden wir gerne bis zur Decke ziehen.\n\nWäre ein Termin nächste Woche Dienstag oder Mittwoch möglich?\n\nViele Grüße\nMartina Huber"],
+  [2, "Thomas Leitner", "thomas.leitner@gmail.com", 1, false, "Samstag Grillen?", "Hey,\n\nwir wollten am Samstag ab 17 Uhr grillen. Bist du dabei? Bring gern wen mit.\n\nLG Thomas"],
+  [4, "Steuerberatung Gruber", "office@kanzlei-gruber.at", 2, false, "Unterlagen Umsatzsteuer November", "Sehr geehrte Damen und Herren,\n\nbitte übermitteln Sie uns die Belege für November bis zum 10. des Folgemonats, damit wir die UVA fristgerecht abgeben können.\n\nMit freundlichen Grüßen\nKanzlei Gruber"],
+  [3, "Bestellsystem", "noreply@shop.example", 20, true, "Neue Bestellung #1048", "Neue Bestellung #1048\n\n2 Artikel, Versand nach Linz.\nZahlung eingegangen.\n\nBitte innerhalb von 2 Werktagen versenden."],
+  [6, "Johann Berger", "j.berger@beispiel.at", 22, false, "Frage zu Öffnungszeiten", "Hallo,\n\nhaben Sie zwischen den Feiertagen geöffnet? Ich würde gerne am 29.12. vorbeikommen.\n\nDanke und schöne Grüße\nJohann Berger"],
+  [5, "Sabine Moser", "sabine.moser@beispiel.at", 26, true, "Protokoll Jahreshauptversammlung", "Hallo zusammen,\n\nanbei das Protokoll zur Durchsicht. Bitte gebt mir bis Freitag Rückmeldung, dann verschicke ich es an alle Mitglieder.\n\nLG Sabine"],
+  [1, "Großhandel Mayr", "bestellung@mayr-beispiel.at", 70, true, "Lieferung verschoben", "Sehr geehrter Kunde,\n\ndie bestellten Armaturen kommen leider erst am 9. Dezember. Wir bitten um Verständnis.\n\nIhr Team vom Großhandel Mayr"],
+  [2, "Mama", "mama@beispiel.at", 75, true, "Fotos vom Geburtstag", "Hallo,\n\nhier sind die Fotos von Sonntag. Das mit der Torte ist lustig geworden.\n\nBussi"],
+  [4, "Netzanbieter", "rechnung@netz.example", 100, true, "Ihre Rechnung Dezember", "Ihre Rechnung für Dezember steht im Kundenportal bereit.\n\nDer Betrag wird am 5. des Monats abgebucht."],
+  [7, "Online-Forum", "noreply@forum.example", 130, true, "Wochenübersicht", "3 neue Antworten in Themen, denen Sie folgen."],
+  [1, "Peter Wallner", "p.wallner@beispiel.at", 140, true, "Re: Angebot Dachrinne", "Grüß Gott,\n\npasst so, bitte um Auftragsbestätigung. Wann könnten Sie starten?\n\nMfG Peter Wallner"],
+  [3, "Lisa Koller", "lisa.koller@beispiel.at", 160, true, "Rücksendung", "Hallo,\n\ndie Größe passt leider nicht. Wie kann ich das Produkt zurückschicken?\n\nDanke, Lisa"],
+];
+
+let messages: MessageDetail[] = raw.map(([acc, fromName, fromAddr, hoursAgo, seen, subject, body], i) => ({
+  id: i + 1,
+  accountId: acc,
+  folderId: inbox(acc),
+  uid: i + 1,
+  messageId: `<mock-${i}@beispiel>`,
+  subject,
+  fromName,
+  fromAddr,
+  toText: accounts[acc - 1].email,
+  ccText: "",
+  date: now - Math.round(hoursAgo * H),
+  seen,
+  flagged: false,
+  preview: body.replace(/\s+/g, " ").slice(0, 200),
+  hasAttachments: false,
+  bodyText: body,
+  bodyHtml: null,
+  bodyLoaded: true,
+  hasRemoteImages: false,
+}));
+
+const contacts: Contact[] = [
+  ...raw.map(([, name, email]) => ({ name, email, source: "seen" })),
+  { name: "Anna Steiner", email: "anna.steiner@beispiel.at", source: "saved" },
+];
+
+const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen).length;
+const listeners: Record<string, (() => void)[]> = {};
+const emit = (n: string) => (listeners[n] || []).forEach((cb) => cb());
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function inScope(m: MessageDetail, s: Scope) {
+  const f = folders.find((x) => x.id === m.folderId)!;
+  if (s.kind === "unified") return f.role === "inbox";
+  if (s.kind === "role") return f.role === s.role;
+  return m.folderId === s.folderId;
+}
+
+export const mockApi: Api = {
+  listAccounts: async () => accounts.map((a) => ({ ...a })),
+  saveAccount: async (a) => {
+    await wait(600);
+    if (a.id > 0) {
+      Object.assign(accounts.find((x) => x.id === a.id)!, a);
+      return a.id;
+    }
+    const id = accounts.length + 1;
+    accounts.push({ ...a, id });
+    return id;
+  },
+  updateSignature: async (id, sig) => {
+    accounts.find((a) => a.id === id)!.signature = sig;
+  },
+  deleteAccount: async (id) => {
+    accounts.splice(accounts.findIndex((a) => a.id === id), 1);
+  },
+  listFolders: async () => folders.map((f) => ({ ...f, unread: unreadFor(f.id) })),
+  listMessages: async (scope, limit, offset) =>
+    messages
+      .filter((m) => inScope(m, scope))
+      .sort((a, b) => b.date - a.date)
+      .slice(offset, offset + limit),
+  search: async (q) => {
+    const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return messages
+      .filter((m) => {
+        const hay = `${m.subject} ${m.fromName} ${m.fromAddr} ${m.bodyText}`.toLowerCase();
+        return terms.every((t) => hay.includes(t));
+      })
+      .sort((a, b) => b.date - a.date);
+  },
+  getMessage: async (id) => {
+    const m = messages.find((x) => x.id === id)!;
+    m.seen = true;
+    return { ...m };
+  },
+  setSeen: async (id, seen) => {
+    messages.find((x) => x.id === id)!.seen = seen;
+  },
+  moveMessages: async (ids, folderId) => {
+    for (const id of ids) messages.find((x) => x.id === id)!.folderId = folderId;
+  },
+  deleteMessages: async (ids) => {
+    for (const id of ids) {
+      const m = messages.find((x) => x.id === id)!;
+      const trash = folders.find((f) => f.accountId === m.accountId && f.role === "trash")!;
+      if (m.folderId === trash.id) messages = messages.filter((x) => x.id !== id);
+      else m.folderId = trash.id;
+    }
+  },
+  createFolder: async (accountId, parentId, name) => {
+    const parent = folders.find((f) => f.id === parentId);
+    const path = parent ? `${parent.path}/${name}` : name;
+    folders.push({ id: folderId++, accountId, path, name, role: null, selectable: true, delimiter: "/", unread: 0 });
+  },
+  sendMail: async (m: Outgoing) => {
+    await wait(700);
+    const sent = folders.find((f) => f.accountId === m.accountId && f.role === "sent")!;
+    messages.push({
+      ...messages[0],
+      id: messages.length + 100,
+      folderId: sent.id,
+      accountId: m.accountId,
+      subject: m.subject,
+      fromName: "Dein Name",
+      fromAddr: accounts[m.accountId - 1].email,
+      toText: m.to,
+      bodyText: m.body,
+      preview: m.body.slice(0, 200),
+      date: Math.floor(Date.now() / 1000),
+      seen: true,
+    });
+  },
+  searchContacts: async (q) => {
+    const t = q.toLowerCase();
+    return contacts.filter((c) => `${c.name} ${c.email}`.toLowerCase().includes(t)).slice(0, 8);
+  },
+  saveContact: async (email, name) => {
+    const c = contacts.find((x) => x.email === email);
+    if (c) c.source = "saved";
+    else contacts.push({ email, name, source: "saved" });
+  },
+  contactSource: async (email) => contacts.find((c) => c.email === email)?.source ?? null,
+  syncNow: async () => {
+    setTimeout(() => emit("sync-done"), 900);
+    return true;
+  },
+  isSyncing: async () => false,
+  onEvent: async (name, cb) => {
+    (listeners[name] ||= []).push(cb);
+    return () => {
+      listeners[name] = listeners[name].filter((x) => x !== cb);
+    };
+  },
+  openUrl: async (url) => {
+    window.open(url, "_blank", "noopener");
+  },
+};

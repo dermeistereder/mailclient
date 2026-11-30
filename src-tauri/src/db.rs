@@ -1,0 +1,635 @@
+//! Lokale Datenbank (SQLite). Alle Mails aller Konten liegen in einer Tabelle,
+//! dadurch sind der gemeinsame Posteingang und die Suche über alle Konten einfach und schnell.
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub type DbResult<T> = Result<T, String>;
+
+fn e<E: std::fmt::Display>(err: E) -> String {
+    err.to_string()
+}
+
+#[derive(Clone)]
+pub struct Db {
+    path: PathBuf,
+}
+
+impl Db {
+    pub fn open(path: &Path) -> DbResult<Self> {
+        let db = Db { path: path.to_path_buf() };
+        let conn = db.conn()?;
+        migrate(&conn)?;
+        Ok(db)
+    }
+
+    pub fn conn(&self) -> DbResult<Connection> {
+        let conn = Connection::open(&self.path).map_err(e)?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=8000;",
+        )
+        .map_err(e)?;
+        Ok(conn)
+    }
+}
+
+fn migrate(conn: &Connection) -> DbResult<()> {
+    conn.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS accounts (
+            id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            color TEXT NOT NULL DEFAULT '#1F5FCC',
+            imap_host TEXT NOT NULL,
+            imap_port INTEGER NOT NULL,
+            imap_security TEXT NOT NULL,
+            smtp_host TEXT NOT NULL,
+            smtp_port INTEGER NOT NULL,
+            smtp_security TEXT NOT NULL,
+            username TEXT NOT NULL,
+            signature TEXT NOT NULL DEFAULT '',
+            sort INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT
+        );
+        CREATE TABLE IF NOT EXISTS folders (
+            id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            path TEXT NOT NULL,
+            name TEXT NOT NULL,
+            delimiter TEXT,
+            role TEXT,
+            selectable INTEGER NOT NULL DEFAULT 1,
+            uidvalidity INTEGER,
+            last_uid INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(account_id, path)
+        );
+        CREATE TABLE IF NOT EXISTS messages (
+            id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            folder_id INTEGER NOT NULL REFERENCES folders(id) ON DELETE CASCADE,
+            uid INTEGER NOT NULL,
+            message_id TEXT,
+            subject TEXT NOT NULL DEFAULT '',
+            from_name TEXT NOT NULL DEFAULT '',
+            from_addr TEXT NOT NULL DEFAULT '',
+            to_text TEXT NOT NULL DEFAULT '',
+            cc_text TEXT NOT NULL DEFAULT '',
+            date INTEGER NOT NULL DEFAULT 0,
+            seen INTEGER NOT NULL DEFAULT 0,
+            flagged INTEGER NOT NULL DEFAULT 0,
+            preview TEXT NOT NULL DEFAULT '',
+            body_text TEXT NOT NULL DEFAULT '',
+            body_html TEXT,
+            has_attachments INTEGER NOT NULL DEFAULT 0,
+            body_loaded INTEGER NOT NULL DEFAULT 1,
+            UNIQUE(folder_id, uid)
+        );
+        CREATE INDEX IF NOT EXISTS idx_messages_date ON messages(date DESC);
+        CREATE INDEX IF NOT EXISTS idx_messages_folder ON messages(folder_id, date DESC);
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+            subject, from_name, from_addr, to_text, body_text,
+            content='messages', content_rowid='id',
+            tokenize='unicode61 remove_diacritics 2'
+        );
+        CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+            INSERT INTO messages_fts(rowid, subject, from_name, from_addr, to_text, body_text)
+            VALUES (new.id, new.subject, new.from_name, new.from_addr, new.to_text || ' ' || new.cc_text, new.body_text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject, from_name, from_addr, to_text, body_text)
+            VALUES ('delete', old.id, old.subject, old.from_name, old.from_addr, old.to_text || ' ' || old.cc_text, old.body_text);
+        END;
+        CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF subject, from_name, from_addr, to_text, cc_text, body_text ON messages BEGIN
+            INSERT INTO messages_fts(messages_fts, rowid, subject, from_name, from_addr, to_text, body_text)
+            VALUES ('delete', old.id, old.subject, old.from_name, old.from_addr, old.to_text || ' ' || old.cc_text, old.body_text);
+            INSERT INTO messages_fts(rowid, subject, from_name, from_addr, to_text, body_text)
+            VALUES (new.id, new.subject, new.from_name, new.from_addr, new.to_text || ' ' || new.cc_text, new.body_text);
+        END;
+
+        CREATE TABLE IF NOT EXISTS contacts (
+            email TEXT PRIMARY KEY COLLATE NOCASE,
+            name TEXT NOT NULL DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'seen',
+            times_used INTEGER NOT NULL DEFAULT 0,
+            last_used INTEGER NOT NULL DEFAULT 0
+        );
+        "#,
+    )
+    .map_err(e)
+}
+
+// ---------- Konten ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub display_name: String,
+    pub color: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub imap_security: String,
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_security: String,
+    pub username: String,
+    pub signature: String,
+    pub sort: i64,
+    pub last_error: Option<String>,
+}
+
+fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
+    Ok(Account {
+        id: r.get("id")?,
+        name: r.get("name")?,
+        email: r.get("email")?,
+        display_name: r.get("display_name")?,
+        color: r.get("color")?,
+        imap_host: r.get("imap_host")?,
+        imap_port: r.get("imap_port")?,
+        imap_security: r.get("imap_security")?,
+        smtp_host: r.get("smtp_host")?,
+        smtp_port: r.get("smtp_port")?,
+        smtp_security: r.get("smtp_security")?,
+        username: r.get("username")?,
+        signature: r.get("signature")?,
+        sort: r.get("sort")?,
+        last_error: r.get("last_error")?,
+    })
+}
+
+pub fn list_accounts(conn: &Connection) -> DbResult<Vec<Account>> {
+    let mut st = conn
+        .prepare("SELECT * FROM accounts ORDER BY sort, id")
+        .map_err(e)?;
+    let rows = st.query_map([], account_from_row).map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub fn get_account(conn: &Connection, id: i64) -> DbResult<Account> {
+    conn.query_row("SELECT * FROM accounts WHERE id = ?1", [id], account_from_row)
+        .map_err(|_| "Konto nicht gefunden".to_string())
+}
+
+pub fn save_account(conn: &Connection, a: &Account) -> DbResult<i64> {
+    if a.id > 0 {
+        conn.execute(
+            "UPDATE accounts SET name=?1, email=?2, display_name=?3, color=?4, imap_host=?5, imap_port=?6,
+             imap_security=?7, smtp_host=?8, smtp_port=?9, smtp_security=?10, username=?11, signature=?12
+             WHERE id=?13",
+            params![
+                a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, a.id
+            ],
+        )
+        .map_err(e)?;
+        Ok(a.id)
+    } else {
+        let sort: i64 = conn
+            .query_row("SELECT COALESCE(MAX(sort), 0) + 1 FROM accounts", [], |r| r.get(0))
+            .map_err(e)?;
+        conn.execute(
+            "INSERT INTO accounts (name, email, display_name, color, imap_host, imap_port, imap_security,
+             smtp_host, smtp_port, smtp_security, username, signature, sort)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, sort
+            ],
+        )
+        .map_err(e)?;
+        Ok(conn.last_insert_rowid())
+    }
+}
+
+pub fn delete_account(conn: &Connection, id: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM accounts WHERE id = ?1", [id]).map_err(e)?;
+    Ok(())
+}
+
+pub fn set_account_error(conn: &Connection, id: i64, err: Option<&str>) -> DbResult<()> {
+    conn.execute("UPDATE accounts SET last_error = ?1 WHERE id = ?2", params![err, id])
+        .map_err(e)?;
+    Ok(())
+}
+
+// ---------- Ordner ----------
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    pub id: i64,
+    pub account_id: i64,
+    pub path: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub selectable: bool,
+    pub delimiter: Option<String>,
+    pub unread: i64,
+}
+
+pub fn list_folders(conn: &Connection) -> DbResult<Vec<Folder>> {
+    let mut st = conn
+        .prepare(
+            "SELECT f.id, f.account_id, f.path, f.name, f.role, f.selectable, f.delimiter,
+                    (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.seen = 0) AS unread
+             FROM folders f ORDER BY f.account_id, f.path COLLATE NOCASE",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(Folder {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                path: r.get(2)?,
+                name: r.get(3)?,
+                role: r.get(4)?,
+                selectable: r.get::<_, i64>(5)? != 0,
+                delimiter: r.get(6)?,
+                unread: r.get(7)?,
+            })
+        })
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub struct FolderSync {
+    pub id: i64,
+    pub path: String,
+    pub role: Option<String>,
+    pub uidvalidity: Option<u32>,
+    pub last_uid: u32,
+}
+
+pub fn upsert_folder(
+    conn: &Connection,
+    account_id: i64,
+    path: &str,
+    name: &str,
+    delimiter: Option<&str>,
+    role: Option<&str>,
+    selectable: bool,
+) -> DbResult<i64> {
+    conn.execute(
+        "INSERT INTO folders (account_id, path, name, delimiter, role, selectable)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(account_id, path) DO UPDATE SET name=excluded.name, delimiter=excluded.delimiter,
+             role=excluded.role, selectable=excluded.selectable",
+        params![account_id, path, name, delimiter, role, selectable as i64],
+    )
+    .map_err(e)?;
+    conn.query_row(
+        "SELECT id FROM folders WHERE account_id = ?1 AND path = ?2",
+        params![account_id, path],
+        |r| r.get(0),
+    )
+    .map_err(e)
+}
+
+pub fn remove_missing_folders(conn: &Connection, account_id: i64, keep: &[i64]) -> DbResult<()> {
+    let ids: Vec<String> = keep.iter().map(|i| i.to_string()).collect();
+    let sql = if ids.is_empty() {
+        "DELETE FROM folders WHERE account_id = ?1".to_string()
+    } else {
+        format!(
+            "DELETE FROM folders WHERE account_id = ?1 AND id NOT IN ({})",
+            ids.join(",")
+        )
+    };
+    conn.execute(&sql, [account_id]).map_err(e)?;
+    Ok(())
+}
+
+pub fn folder_sync_state(conn: &Connection, account_id: i64) -> DbResult<Vec<FolderSync>> {
+    let mut st = conn
+        .prepare(
+            "SELECT id, path, role, uidvalidity, last_uid FROM folders
+             WHERE account_id = ?1 AND selectable = 1",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map([account_id], |r| {
+            Ok(FolderSync {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                role: r.get(2)?,
+                uidvalidity: r.get(3)?,
+                last_uid: r.get(4)?,
+            })
+        })
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub fn set_folder_state(conn: &Connection, id: i64, uidvalidity: Option<u32>, last_uid: u32) -> DbResult<()> {
+    conn.execute(
+        "UPDATE folders SET uidvalidity = ?1, last_uid = ?2 WHERE id = ?3",
+        params![uidvalidity, last_uid, id],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn clear_folder_messages(conn: &Connection, folder_id: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM messages WHERE folder_id = ?1", [folder_id]).map_err(e)?;
+    Ok(())
+}
+
+pub fn get_folder(conn: &Connection, id: i64) -> DbResult<(i64, String, Option<String>)> {
+    conn.query_row(
+        "SELECT account_id, path, role FROM folders WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .map_err(|_| "Ordner nicht gefunden".to_string())
+}
+
+pub fn folder_by_role(conn: &Connection, account_id: i64, role: &str) -> DbResult<Option<(i64, String)>> {
+    conn.query_row(
+        "SELECT id, path FROM folders WHERE account_id = ?1 AND role = ?2 LIMIT 1",
+        params![account_id, role],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .optional()
+    .map_err(e)
+}
+
+// ---------- Nachrichten ----------
+
+pub struct NewMessage {
+    pub uid: u32,
+    pub message_id: Option<String>,
+    pub subject: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to_text: String,
+    pub cc_text: String,
+    pub date: i64,
+    pub seen: bool,
+    pub flagged: bool,
+    pub preview: String,
+    pub body_text: String,
+    pub body_html: Option<String>,
+    pub has_attachments: bool,
+    pub body_loaded: bool,
+}
+
+pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO messages (account_id, folder_id, uid, message_id, subject, from_name, from_addr,
+            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+        params![
+            account_id, folder_id, m.uid, m.message_id, m.subject, m.from_name, m.from_addr, m.to_text,
+            m.cc_text, m.date, m.seen as i64, m.flagged as i64, m.preview, m.body_text, m.body_html,
+            m.has_attachments as i64, m.body_loaded as i64
+        ],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn update_body(conn: &Connection, id: i64, m: &NewMessage) -> DbResult<()> {
+    conn.execute(
+        "UPDATE messages SET body_text = ?1, body_html = ?2, preview = ?3, has_attachments = ?4, body_loaded = 1
+         WHERE id = ?5",
+        params![m.body_text, m.body_html, m.preview, m.has_attachments as i64, id],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn known_uids(conn: &Connection, folder_id: i64) -> DbResult<Vec<(i64, u32, bool, bool)>> {
+    let mut st = conn
+        .prepare("SELECT id, uid, seen, flagged FROM messages WHERE folder_id = ?1")
+        .map_err(e)?;
+    let rows = st
+        .query_map([folder_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? != 0, r.get::<_, i64>(3)? != 0))
+        })
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub fn set_flags(conn: &Connection, id: i64, seen: bool, flagged: bool) -> DbResult<()> {
+    conn.execute(
+        "UPDATE messages SET seen = ?1, flagged = ?2 WHERE id = ?3",
+        params![seen as i64, flagged as i64, id],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn delete_message_row(conn: &Connection, id: i64) -> DbResult<()> {
+    conn.execute("DELETE FROM messages WHERE id = ?1", [id]).map_err(e)?;
+    Ok(())
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageSummary {
+    pub id: i64,
+    pub account_id: i64,
+    pub folder_id: i64,
+    pub subject: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub date: i64,
+    pub seen: bool,
+    pub flagged: bool,
+    pub preview: String,
+    pub has_attachments: bool,
+}
+
+const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_name, m.from_addr, m.date,
+    m.seen, m.flagged, m.preview, m.has_attachments";
+
+fn summary_from_row(r: &Row) -> rusqlite::Result<MessageSummary> {
+    Ok(MessageSummary {
+        id: r.get(0)?,
+        account_id: r.get(1)?,
+        folder_id: r.get(2)?,
+        subject: r.get(3)?,
+        from_name: r.get(4)?,
+        from_addr: r.get(5)?,
+        date: r.get(6)?,
+        seen: r.get::<_, i64>(7)? != 0,
+        flagged: r.get::<_, i64>(8)? != 0,
+        preview: r.get(9)?,
+        has_attachments: r.get::<_, i64>(10)? != 0,
+    })
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Scope {
+    /// Gemeinsamer Posteingang: die Eingangsordner aller Konten.
+    Unified,
+    /// Ein Ordnertyp über alle Konten, z. B. alle "Gesendet"-Ordner.
+    Role { role: String },
+    Folder { folder_id: i64 },
+}
+
+pub fn list_messages(conn: &Connection, scope: &Scope, limit: i64, offset: i64) -> DbResult<Vec<MessageSummary>> {
+    let (filter, arg): (&str, rusqlite::types::Value) = match scope {
+        Scope::Unified => (
+            "m.folder_id IN (SELECT id FROM folders WHERE role = 'inbox')",
+            rusqlite::types::Value::Null,
+        ),
+        Scope::Role { role } => (
+            "m.folder_id IN (SELECT id FROM folders WHERE role = ?3)",
+            role.clone().into(),
+        ),
+        Scope::Folder { folder_id } => ("m.folder_id = ?3", (*folder_id).into()),
+    };
+    let sql = format!(
+        "SELECT {SUMMARY_COLS} FROM messages m WHERE {filter} AND (?3 IS NULL OR 1=1)
+         ORDER BY m.date DESC LIMIT ?1 OFFSET ?2"
+    );
+    let mut st = conn.prepare(&sql).map_err(e)?;
+    let rows = st
+        .query_map(params![limit, offset, arg], summary_from_row)
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+/// Volltextsuche über alle Konten und Ordner. Jedes Wort muss vorkommen,
+/// am Wortende wird automatisch ergänzt ("rech" findet "Rechnung").
+pub fn search(conn: &Connection, query: &str, limit: i64) -> DbResult<Vec<MessageSummary>> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.replace('"', ""))
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("\"{t}\"*"))
+        .collect();
+    if terms.is_empty() {
+        return Ok(vec![]);
+    }
+    let fts = terms.join(" AND ");
+    let sql = format!(
+        "SELECT {SUMMARY_COLS} FROM messages_fts f JOIN messages m ON m.id = f.rowid
+         WHERE messages_fts MATCH ?1 ORDER BY m.date DESC LIMIT ?2"
+    );
+    let mut st = conn.prepare(&sql).map_err(e)?;
+    let rows = st.query_map(params![fts, limit], summary_from_row).map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageDetail {
+    pub id: i64,
+    pub account_id: i64,
+    pub folder_id: i64,
+    pub uid: u32,
+    pub message_id: Option<String>,
+    pub subject: String,
+    pub from_name: String,
+    pub from_addr: String,
+    pub to_text: String,
+    pub cc_text: String,
+    pub date: i64,
+    pub seen: bool,
+    pub flagged: bool,
+    pub body_text: String,
+    pub body_html: Option<String>,
+    pub has_attachments: bool,
+    pub body_loaded: bool,
+    pub has_remote_images: bool,
+}
+
+pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
+    conn.query_row(
+        "SELECT id, account_id, folder_id, uid, message_id, subject, from_name, from_addr, to_text, cc_text,
+                date, seen, flagged, body_text, body_html, has_attachments, body_loaded
+         FROM messages WHERE id = ?1",
+        [id],
+        |r| {
+            Ok(MessageDetail {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                folder_id: r.get(2)?,
+                uid: r.get(3)?,
+                message_id: r.get(4)?,
+                subject: r.get(5)?,
+                from_name: r.get(6)?,
+                from_addr: r.get(7)?,
+                to_text: r.get(8)?,
+                cc_text: r.get(9)?,
+                date: r.get(10)?,
+                seen: r.get::<_, i64>(11)? != 0,
+                flagged: r.get::<_, i64>(12)? != 0,
+                body_text: r.get(13)?,
+                body_html: r.get(14)?,
+                has_attachments: r.get::<_, i64>(15)? != 0,
+                body_loaded: r.get::<_, i64>(16)? != 0,
+                has_remote_images: false,
+            })
+        },
+    )
+    .map_err(|_| "Nachricht nicht gefunden".to_string())
+}
+
+// ---------- Kontakte ----------
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Contact {
+    pub email: String,
+    pub name: String,
+    pub source: String,
+}
+
+pub fn remember_contact(conn: &Connection, email: &str, name: &str, used: bool, ts: i64) -> DbResult<()> {
+    if email.is_empty() || !email.contains('@') {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT INTO contacts (email, name, source, times_used, last_used) VALUES (?1, ?2, 'seen', ?3, ?4)
+         ON CONFLICT(email) DO UPDATE SET
+            name = CASE WHEN contacts.name = '' THEN excluded.name ELSE contacts.name END,
+            times_used = contacts.times_used + excluded.times_used,
+            last_used = MAX(contacts.last_used, excluded.last_used)",
+        params![email, name, used as i64, ts],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn save_contact(conn: &Connection, email: &str, name: &str, source: &str) -> DbResult<()> {
+    conn.execute(
+        "INSERT INTO contacts (email, name, source) VALUES (?1, ?2, ?3)
+         ON CONFLICT(email) DO UPDATE SET name = excluded.name, source = excluded.source",
+        params![email, name, source],
+    )
+    .map_err(e)?;
+    Ok(())
+}
+
+pub fn search_contacts(conn: &Connection, q: &str, limit: i64) -> DbResult<Vec<Contact>> {
+    let like = format!("%{}%", q.replace('%', "").replace('_', ""));
+    let mut st = conn
+        .prepare(
+            "SELECT email, name, source FROM contacts WHERE email LIKE ?1 OR name LIKE ?1
+             ORDER BY (source != 'seen') DESC, times_used DESC, last_used DESC LIMIT ?2",
+        )
+        .map_err(e)?;
+    let rows = st
+        .query_map(params![like, limit], |r| {
+            Ok(Contact { email: r.get(0)?, name: r.get(1)?, source: r.get(2)? })
+        })
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub fn contact_source(conn: &Connection, email: &str) -> DbResult<Option<String>> {
+    conn.query_row("SELECT source FROM contacts WHERE email = ?1", [email], |r| r.get(0))
+        .optional()
+        .map_err(e)
+}

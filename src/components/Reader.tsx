@@ -1,0 +1,210 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import type { Account, Folder, MessageDetail } from "../types";
+import { initials, longDate, ROLE_NAMES, senderLabel } from "../util";
+import { Icon } from "./Icon";
+
+interface Props {
+  detail: MessageDetail | null;
+  error: string | null;
+  account?: Account;
+  folder?: Folder;
+  moveTargets: Folder[];
+  onMove: (folderId: number) => void;
+  onToggleSeen: () => void;
+  onLoadImages: () => void;
+  onReply: () => void;
+  onForward: () => void;
+  onFlash: (msg: string) => void;
+}
+
+const FRAME_CSS = `
+  html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:14px/1.55 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+  img{max-width:100%;height:auto}
+  a{color:#1F5FCC}
+  blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #d0d0d6;color:#4a4a4f}
+  pre{white-space:pre-wrap}
+`;
+
+function linkify(text: string) {
+  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+)/g);
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <a key={i} href={part} data-ext="1">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
+function HtmlBody({ html }: { html: string }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(200);
+
+  useEffect(() => {
+    const frame = ref.current;
+    if (!frame) return;
+    let ro: ResizeObserver | null = null;
+    const onLoad = () => {
+      const doc = frame.contentDocument;
+      if (!doc) return;
+      const measure = () => setHeight(Math.max(60, doc.documentElement.scrollHeight));
+      measure();
+      ro = new ResizeObserver(measure);
+      ro.observe(doc.body);
+      doc.addEventListener("click", (e) => {
+        const a = (e.target as HTMLElement).closest("a");
+        if (!a) return;
+        e.preventDefault();
+        const href = a.getAttribute("href") || "";
+        if (/^(https?:|mailto:)/i.test(href)) api.openUrl(href);
+      });
+    };
+    frame.addEventListener("load", onLoad);
+    return () => {
+      frame.removeEventListener("load", onLoad);
+      ro?.disconnect();
+    };
+  }, [html]);
+
+  return (
+    <iframe
+      ref={ref}
+      title="Inhalt der Nachricht"
+      className="html-frame"
+      sandbox="allow-same-origin"
+      style={{ height }}
+      srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>${FRAME_CSS}</style></head><body>${html}</body></html>`}
+    />
+  );
+}
+
+export function Reader(p: Props) {
+  const d = p.detail;
+  const [contact, setContact] = useState<string | null | undefined>(undefined);
+
+  useEffect(() => {
+    setContact(undefined);
+    if (d?.fromAddr) api.contactSource(d.fromAddr).then(setContact).catch(() => setContact(null));
+  }, [d?.id, d?.fromAddr]);
+
+  if (p.error) {
+    return (
+      <article className="reader">
+        <div className="reader-empty">Die Nachricht konnte nicht geladen werden.<br />{p.error}</div>
+      </article>
+    );
+  }
+  if (!d) {
+    return (
+      <article className="reader">
+        <div className="reader-empty">Keine Nachricht ausgewählt</div>
+      </article>
+    );
+  }
+
+  const saved = contact === "saved" || contact === "google";
+  const addContact = async () => {
+    await api.saveContact(d.fromAddr, d.fromName);
+    setContact("saved");
+    p.onFlash(`${senderLabel(d.fromName, d.fromAddr)} zu den Kontakten hinzugefügt`);
+  };
+
+  return (
+    <article className="reader">
+      <div className="reader-inner">
+        <div className="reader-head">
+          <div className="avatar">{initials(d.fromName, d.fromAddr)}</div>
+          <div className="head-text">
+            <div className="head-line">
+              <span className="head-from">{senderLabel(d.fromName, d.fromAddr)}</span>
+              <span className="head-date">{longDate(d.date)}</span>
+            </div>
+            <h1 className="head-subject">{d.subject || "(Kein Betreff)"}</h1>
+            <div className="head-meta">
+              {d.fromAddr}
+              {saved ? (
+                <span className="contact-ok">
+                  <Icon name="check" size={13} /> In Kontakten
+                </span>
+              ) : (
+                contact !== undefined && (
+                  <button className="chip-btn" onClick={addContact}>
+                    <Icon name="person" size={13} /> Zu Kontakten hinzufügen
+                  </button>
+                )
+              )}
+            </div>
+            <div className="head-meta">
+              {p.account && <span className="dot small" style={{ background: p.account.color }} />}
+              An: {d.toText || p.account?.email}
+            </div>
+            {d.ccText && <div className="head-meta">Cc: {d.ccText}</div>}
+            <div className="head-meta">
+              {p.account?.name}
+              {p.folder && ` · ${p.folder.role ? ROLE_NAMES[p.folder.role] : p.folder.name}`}
+            </div>
+          </div>
+        </div>
+
+        <div className="reader-tools">
+          <button className="ghost-btn" onClick={p.onReply}>
+            <Icon name="reply" size={15} /> Antworten
+          </button>
+          <button className="ghost-btn" onClick={p.onForward}>
+            <Icon name="forward" size={15} /> Weiterleiten
+          </button>
+          <button className="ghost-btn" onClick={p.onToggleSeen}>
+            <Icon name="unread" size={15} /> {d.seen ? "Als ungelesen markieren" : "Als gelesen markieren"}
+          </button>
+          {p.moveTargets.length > 0 && (
+            <label className="move-select">
+              <Icon name="move" size={15} />
+              <span className="sr-only">Verschieben nach</span>
+              <select
+                value=""
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (v) p.onMove(v);
+                }}
+              >
+                <option value="">Verschieben nach …</option>
+                {p.moveTargets.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.role ? ROLE_NAMES[f.role] : f.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+
+        {d.hasRemoteImages && (
+          <div className="notice">
+            Externe Bilder wurden zum Schutz vor Tracking blockiert.
+            <button className="link-btn" onClick={p.onLoadImages}>Bilder laden</button>
+          </div>
+        )}
+
+        {d.bodyHtml ? (
+          <HtmlBody html={d.bodyHtml} />
+        ) : (
+          <div
+            className="text-body"
+            onClick={(e) => {
+              const a = (e.target as HTMLElement).closest("a[data-ext]");
+              if (a) {
+                e.preventDefault();
+                api.openUrl(a.getAttribute("href")!);
+              }
+            }}
+          >
+            {linkify(d.bodyText)}
+          </div>
+        )}
+      </div>
+    </article>
+  );
+}
