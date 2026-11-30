@@ -117,6 +117,10 @@ fn migrate(conn: &Connection) -> DbResult<()> {
             times_used INTEGER NOT NULL DEFAULT 0,
             last_used INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS trusted_senders (
+            email TEXT PRIMARY KEY COLLATE NOCASE,
+            added INTEGER NOT NULL DEFAULT 0
+        );
         CREATE TABLE IF NOT EXISTS identities (
             id INTEGER PRIMARY KEY,
             account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
@@ -628,9 +632,10 @@ pub fn list_messages(conn: &Connection, scope: &Scope, limit: i64, offset: i64) 
     rows.collect::<Result<_, _>>().map_err(e)
 }
 
-/// Volltextsuche über alle Konten und Ordner. Jedes Wort muss vorkommen,
+/// Volltextsuche über alle Konten. Jedes Wort muss vorkommen,
 /// am Wortende wird automatisch ergänzt ("rech" findet "Rechnung").
-pub fn search(conn: &Connection, query: &str, limit: i64) -> DbResult<Vec<MessageSummary>> {
+/// `role`: nur in Ordnern dieser Art suchen (z. B. alle Gesendet-Ordner), sonst überall.
+pub fn search(conn: &Connection, query: &str, role: Option<&str>, limit: i64) -> DbResult<Vec<MessageSummary>> {
     let terms: Vec<String> = query
         .split_whitespace()
         .map(|t| t.replace('"', ""))
@@ -643,10 +648,12 @@ pub fn search(conn: &Connection, query: &str, limit: i64) -> DbResult<Vec<Messag
     let fts = terms.join(" AND ");
     let sql = format!(
         "SELECT {SUMMARY_COLS} FROM messages_fts f JOIN messages m ON m.id = f.rowid
-         WHERE messages_fts MATCH ?1 AND m.hidden = 0 ORDER BY m.date DESC LIMIT ?2"
+         WHERE messages_fts MATCH ?1 AND m.hidden = 0
+           AND (?3 IS NULL OR m.folder_id IN (SELECT id FROM folders WHERE role = ?3))
+         ORDER BY m.date DESC LIMIT ?2"
     );
     let mut st = conn.prepare(&sql).map_err(e)?;
-    let rows = st.query_map(params![fts, limit], summary_from_row).map_err(e)?;
+    let rows = st.query_map(params![fts, limit, role], summary_from_row).map_err(e)?;
     rows.collect::<Result<_, _>>().map_err(e)
 }
 
@@ -673,6 +680,8 @@ pub struct MessageDetail {
     pub has_attachments: bool,
     pub body_loaded: bool,
     pub has_remote_images: bool,
+    /// Bilder werden geladen, weil der Absender freigegeben ist
+    pub remote_trusted: bool,
     pub attachments: Vec<crate::mail::AttachmentInfo>,
 }
 
@@ -704,6 +713,7 @@ pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
                 has_attachments: r.get::<_, i64>(15)? != 0,
                 body_loaded: r.get::<_, i64>(16)? != 0,
                 has_remote_images: false,
+                remote_trusted: false,
                 attachments: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
             })
         },
@@ -782,6 +792,31 @@ pub fn replace_identities(conn: &Connection, account_id: i64, list: &[Identity])
 
 pub fn set_identity_signature(conn: &Connection, id: i64, signature: &str) -> DbResult<()> {
     conn.execute("UPDATE identities SET signature = ?1 WHERE id = ?2", params![signature, id]).map_err(e)?;
+    Ok(())
+}
+
+// ---------- Absender, deren Bilder immer geladen werden ----------
+
+pub fn is_trusted_sender(conn: &Connection, email: &str) -> DbResult<bool> {
+    if email.is_empty() {
+        return Ok(false);
+    }
+    conn.prepare("SELECT 1 FROM trusted_senders WHERE email = ?1")
+        .map_err(e)?
+        .exists([email])
+        .map_err(e)
+}
+
+pub fn set_trusted_sender(conn: &Connection, email: &str, trusted: bool, now: i64) -> DbResult<()> {
+    if trusted {
+        conn.execute(
+            "INSERT OR IGNORE INTO trusted_senders (email, added) VALUES (?1, ?2)",
+            params![email, now],
+        )
+    } else {
+        conn.execute("DELETE FROM trusted_senders WHERE email = ?1", [email])
+    }
+    .map_err(e)?;
     Ok(())
 }
 
@@ -901,7 +936,7 @@ mod tests {
         hide_messages(&conn, &[id]).unwrap();
         assert!(list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap().is_empty());
         assert_eq!(list_messages(&conn, &Scope::Deleted, 50, 0).unwrap().len(), 1);
-        assert_eq!(search(&conn, "rechnung", 50).unwrap().len(), 0);
+        assert_eq!(search(&conn, "rechnung", None, 50).unwrap().len(), 0);
         restore_messages(&conn, &[id]).unwrap();
         assert_eq!(list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap().len(), 1);
         hide_messages(&conn, &[id]).unwrap();
@@ -929,6 +964,17 @@ mod tests {
     }
 
     #[test]
+    fn trusted_senders_ignore_case() {
+        let (conn, ..) = test_db();
+        assert!(!is_trusted_sender(&conn, "News@Firma.at").unwrap());
+        set_trusted_sender(&conn, "news@firma.at", true, 1).unwrap();
+        assert!(is_trusted_sender(&conn, "News@Firma.at").unwrap());
+        assert!(!is_trusted_sender(&conn, "info@firma.at").unwrap());
+        set_trusted_sender(&conn, "NEWS@firma.at", false, 1).unwrap();
+        assert!(!is_trusted_sender(&conn, "news@firma.at").unwrap());
+    }
+
+    #[test]
     fn migration_is_repeatable() {
         let (conn, ..) = test_db();
         migrate(&conn).unwrap();
@@ -938,7 +984,10 @@ mod tests {
     #[test]
     fn search_finds_across_accounts() {
         let (conn, ..) = test_db();
-        assert_eq!(search(&conn, "rech", 50).unwrap().len(), 1);
-        assert_eq!(search(&conn, "konto", 50).unwrap().len(), 2);
+        assert_eq!(search(&conn, "rech", None, 50).unwrap().len(), 1);
+        assert_eq!(search(&conn, "konto", None, 50).unwrap().len(), 2);
+        // Nur in Gesendet-Ordnern: dort liegt nichts
+        assert_eq!(search(&conn, "konto", Some("sent"), 50).unwrap().len(), 0);
+        assert_eq!(search(&conn, "konto", Some("inbox"), 50).unwrap().len(), 2);
     }
 }

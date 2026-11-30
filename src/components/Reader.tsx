@@ -14,6 +14,7 @@ interface Props {
   onMove: (folderId: number) => void;
   onToggleSeen: () => void;
   onLoadImages: () => void;
+  onUntrustImages: () => void;
   onReply: () => void;
   onForward: () => void;
   onFlash: (msg: string) => void;
@@ -231,10 +232,17 @@ export function Reader(p: Props) {
           )}
         </div>
 
+        {d.remoteTrusted && (
+          <div className="notice info">
+            Bilder von {d.fromAddr} werden immer geladen.
+            <button className="link-btn" onClick={p.onUntrustImages}>Nicht mehr automatisch laden</button>
+          </div>
+        )}
         {d.hasRemoteImages && (
           <div className="notice">
             Externe Bilder wurden zum Schutz vor Tracking blockiert.
             <button className="link-btn" onClick={p.onLoadImages}>Bilder laden</button>
+            <span className="muted">Danach werden Bilder von {d.fromAddr} immer geladen.</span>
           </div>
         )}
 

@@ -22,7 +22,9 @@ const realApi = {
   listFolders: () => call<Folder[]>("list_folders"),
   listMessages: (scope: Scope, limit: number, offset: number) =>
     call<MessageSummary[]>("list_messages", { scope, limit, offset }),
-  search: (query: string) => call<MessageSummary[]>("search", { query }),
+  /** role: nur in Ordnern dieser Art suchen (z. B. alle Gesendet-Ordner), sonst überall */
+  search: (query: string, role: string | null = null) => call<MessageSummary[]>("search", { query, role }),
+  trustSender: (email: string, trusted: boolean) => call<void>("trust_sender", { email, trusted }),
   deletedCount: () => call<number>("deleted_count"),
   getMessage: (id: number, allowRemote: boolean) => call<MessageDetail>("get_message", { id, allowRemote }),
   setSeen: (id: number, seen: boolean) => call<void>("set_seen", { id, seen }),

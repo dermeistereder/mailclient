@@ -13,6 +13,9 @@ interface Props {
   accountById: Map<number, Account>;
   showAccount: boolean;
   searching: boolean;
+  searchLabel: string;
+  /** Gesetzt, wenn gerade nur in einem Bereich (z. B. Gesendet) gesucht wird */
+  onSearchEverywhere?: () => void;
   hasMore: boolean;
   onLoadMore: () => void;
   emptyHint: string;
@@ -30,7 +33,16 @@ export function MessageList(p: Props) {
 
   return (
     <section className="list-pane" aria-label="Nachrichten">
-      {p.searching && <div className="search-banner">{p.messages.length} Treffer in allen Postfächern</div>}
+      {p.searching && (
+        <div className="search-banner">
+          {p.searchLabel}
+          {p.onSearchEverywhere && (
+            <button className="link-btn" onClick={p.onSearchEverywhere}>
+              Überall suchen
+            </button>
+          )}
+        </div>
+      )}
       <div
         className="list"
         ref={listRef}

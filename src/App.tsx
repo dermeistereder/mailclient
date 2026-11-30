@@ -32,6 +32,9 @@ export default function App() {
   const [detail, setDetail] = useState<MessageDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
+  const [reloadDetail, setReloadDetail] = useState(0);
+  /** Suche auf alle Ordner ausweiten, obwohl man z. B. in Gesendet ist */
+  const [searchEverywhere, setSearchEverywhere] = useState(false);
   const [compose, setCompose] = useState<ComposeInit | null>(null);
   const [accountDialog, setAccountDialog] = useState<Account | "new" | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -62,10 +65,22 @@ export default function App() {
     setDeletedCount(d);
   }, []);
 
+  /** In Gesendet, Entwürfe, Spam und Papierkorb sucht die Suche nur in dieser Ordnerart (über alle Konten). */
+  const searchRole: string | null = useMemo(() => {
+    if (searchEverywhere) return null;
+    const scoped = ["sent", "drafts", "junk", "trash"];
+    if (scope.kind === "role" && scoped.includes(scope.role)) return scope.role;
+    if (scope.kind === "folder") {
+      const role = folders.find((f) => f.id === scope.folderId)?.role ?? null;
+      if (role && scoped.includes(role)) return role;
+    }
+    return null;
+  }, [scope, folders, searchEverywhere]);
+
   const loadList = useCallback(async () => {
     const q = query.trim();
     try {
-      const list = q ? await api.search(q) : await api.listMessages(scope, listLimit.current, 0);
+      const list = q ? await api.search(q, searchRole) : await api.listMessages(scope, listLimit.current, 0);
       setMessages(list);
       setHasMore(!q && list.length >= listLimit.current);
     } catch (e) {
@@ -74,7 +89,13 @@ export default function App() {
       setHasMore(false);
       flash(`Liste konnte nicht geladen werden: ${e}`);
     }
-  }, [query, scope, flash]);
+  }, [query, scope, searchRole, flash]);
+
+  // Beim Leeren der Suche oder Ordnerwechsel wieder im aktuellen Bereich suchen
+  useEffect(() => {
+    if (!query.trim()) setSearchEverywhere(false);
+  }, [query]);
+  useEffect(() => setSearchEverywhere(false), [scope]);
 
   const refresh = useCallback(async () => {
     await Promise.all([loadMeta(), loadList()]);
@@ -196,7 +217,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedId, allowRemote]);
+  }, [selectedId, allowRemote, reloadDetail]);
 
   useEffect(() => setAllowRemote(false), [selectedId]);
 
@@ -217,8 +238,12 @@ export default function App() {
     await loadList();
   };
 
+  const searchWhere = searchRole
+    ? `${messages.length} Treffer in ${searchRole === "trash" ? "Papierkorb am Server" : ROLE_NAMES[searchRole]} (alle Konten)`
+    : `${messages.length} Treffer in allen Postfächern`;
+
   const title = (() => {
-    if (searching) return { main: "Suche", sub: `${messages.length} Treffer in allen Postfächern` };
+    if (searching) return { main: "Suche", sub: searchWhere };
     if (scope.kind === "unified") return { main: "Alle Eingänge", sub: `${accounts.length} Konten` };
     if (scope.kind === "role") return { main: ROLE_NAMES[scope.role], sub: "Alle Konten" };
     if (scope.kind === "deleted") return { main: "In der App gelöscht", sub: "Am Server weiterhin vorhanden" };
@@ -520,7 +545,7 @@ export default function App() {
           <input
             id="search"
             type="search"
-            placeholder="In allen Postfächern suchen"
+            placeholder={searchRole ? `In ${searchRole === "trash" ? "Papierkorb am Server" : ROLE_NAMES[searchRole]} suchen (alle Konten)` : "In allen Postfächern suchen"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Escape" && setQuery("")}
@@ -578,7 +603,7 @@ export default function App() {
         <Sidebar
           accounts={accounts}
           folders={folders}
-          scope={searching ? null : scope}
+          scope={searching && !searchRole ? null : scope}
           deletedCount={deletedCount}
           unreadInbox={unreadInbox}
           onPick={pickScope}
@@ -596,6 +621,8 @@ export default function App() {
           accountById={accountById}
           showAccount={multiAccount}
           searching={searching}
+          searchLabel={searchWhere}
+          onSearchEverywhere={searchRole ? () => setSearchEverywhere(true) : undefined}
           hasMore={hasMore}
           onLoadMore={loadMore}
           emptyHint={accounts.length === 0 ? "Noch kein Konto eingerichtet." : searching ? "Keine Treffer." : "Keine Nachrichten."}
@@ -624,7 +651,17 @@ export default function App() {
           moveTargets={moveTargets}
           onMove={(fid) => detail && move([detail.id], fid)}
           onToggleSeen={toggleSeen}
-          onLoadImages={() => setAllowRemote(true)}
+          onLoadImages={async () => {
+            if (detail?.fromAddr) await api.trustSender(detail.fromAddr, true).catch(() => {});
+            setAllowRemote(true);
+          }}
+          onUntrustImages={async () => {
+            if (!detail) return;
+            await api.trustSender(detail.fromAddr, false).catch(() => {});
+            setAllowRemote(false);
+            setReloadDetail((n) => n + 1);
+            flash(`Bilder von ${detail.fromAddr} werden wieder blockiert`);
+          }}
           onReply={() => reply(false)}
           onForward={forward}
           onFlash={flash}

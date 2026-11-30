@@ -176,8 +176,14 @@ fn list_messages(state: State<AppState>, scope: Scope, limit: i64, offset: i64) 
 }
 
 #[tauri::command]
-fn search(state: State<AppState>, query: String) -> R<Vec<MessageSummary>> {
-    db::search(&state.db.conn()?, &query, 500)
+fn search(state: State<AppState>, query: String, role: Option<String>) -> R<Vec<MessageSummary>> {
+    db::search(&state.db.conn()?, &query, role.as_deref(), 500)
+}
+
+/// Bilder dieses Absenders immer laden (oder nicht mehr).
+#[tauri::command]
+fn trust_sender(state: State<AppState>, email: String, trusted: bool) -> R<()> {
+    db::set_trusted_sender(&state.db.conn()?, email.trim(), trusted, chrono::Utc::now().timestamp())
 }
 
 #[tauri::command]
@@ -203,10 +209,16 @@ async fn get_message(app: AppHandle, state: State<'_, AppState>, id: i64, allow_
                 m = db::get_message(&db.conn()?, id)?;
             }
         }
-        if let Some(html) = &m.body_html {
-            let (clean, blocked) = mail::sanitize_html(html, allow_remote);
+        if let Some(html) = m.body_html.clone() {
+            let html = &html;
+            let trusted = !allow_remote && db::is_trusted_sender(&db.conn()?, &m.from_addr)?;
+            let (clean, blocked) = mail::sanitize_html(html, allow_remote || trusted);
             m.body_html = Some(clean);
             m.has_remote_images = blocked;
+            if trusted {
+                // Nur anzeigen, wenn die Mail tatsächlich externe Bilder hat
+                m.remote_trusted = mail::sanitize_html(html, false).1;
+            }
         }
         if !m.seen {
             db::set_flags(&db.conn()?, id, true, m.flagged)?;
@@ -528,6 +540,7 @@ pub fn run() {
             list_folders,
             list_messages,
             search,
+            trust_sender,
             deleted_count,
             get_message,
             set_seen,

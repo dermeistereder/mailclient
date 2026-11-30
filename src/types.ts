@@ -92,6 +92,8 @@ export interface MessageDetail extends MessageSummary {
   bodyHtml: string | null;
   bodyLoaded: boolean;
   hasRemoteImages: boolean;
+  /** Bilder werden geladen, weil der Absender freigegeben ist */
+  remoteTrusted: boolean;
   attachments: AttachmentInfo[];
 }
 

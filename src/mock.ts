@@ -97,6 +97,7 @@ let messages: MessageDetail[] = raw.map(([acc, fromName, fromAddr, hoursAgo, see
   bodyHtml: null,
   bodyLoaded: true,
   hasRemoteImages: false,
+  remoteTrusted: false,
   attachments: [] as AttachmentInfo[],
 }));
 // Beispiel mit Anhängen
@@ -123,6 +124,11 @@ const contacts: Contact[] = [
   ...raw.map(([, name, email]) => ({ name, email, source: "seen" })),
   { name: "Anna Steiner", email: "anna.steiner@beispiel.at", source: "saved" },
 ];
+
+const trustedSenders = new Set<string>();
+// Newsletter mit externem Bild
+messages[3].bodyHtml =
+  '<p>Neue Bestellung #1048</p><img src="https://example.com/banner.png" alt="Banner" width="300" height="80"><p>2 Artikel, Versand nach Linz.</p>';
 
 const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen && !m.hidden).length;
 const listeners: Record<string, (() => void)[]> = {};
@@ -171,19 +177,31 @@ export const mockApi: Api = {
       .filter((m) => inScope(m, scope))
       .sort((a, b) => b.date - a.date)
       .slice(offset, offset + limit),
-  search: async (q) => {
+  search: async (q, role) => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     return messages
+      .filter((m) => !m.hidden && (!role || folders.find((f) => f.id === m.folderId)?.role === role))
       .filter((m) => {
         const hay = `${m.subject} ${m.fromName} ${m.fromAddr} ${m.bodyText}`.toLowerCase();
         return terms.every((t) => hay.includes(t));
       })
       .sort((a, b) => b.date - a.date);
   },
-  getMessage: async (id) => {
+  getMessage: async (id, allowRemote) => {
     const m = messages.find((x) => x.id === id)!;
     m.seen = true;
-    return { ...m };
+    const hasRemote = !!m.bodyHtml && /<img[^>]+src="https?:/i.test(m.bodyHtml);
+    const trusted = trustedSenders.has(m.fromAddr.toLowerCase());
+    return {
+      ...m,
+      bodyHtml: hasRemote && !allowRemote && !trusted ? m.bodyHtml!.replace(/<img[^>]*>/g, "") : m.bodyHtml,
+      hasRemoteImages: hasRemote && !allowRemote && !trusted,
+      remoteTrusted: hasRemote && !allowRemote && trusted,
+    };
+  },
+  trustSender: async (email, trusted) => {
+    if (trusted) trustedSenders.add(email.toLowerCase());
+    else trustedSenders.delete(email.toLowerCase());
   },
   setSeen: async (id, seen) => {
     messages.find((x) => x.id === id)!.seen = seen;
