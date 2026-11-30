@@ -134,6 +134,7 @@ fn migrate(conn: &Connection) -> DbResult<()> {
     // hidden: 0 = sichtbar, 1 = im App-Papierkorb, 2 = aus der App entfernt (bleibt am Server)
     add_column(conn, "messages", "hidden", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "messages", "bcc_text", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "messages", "attachments_json", "TEXT NOT NULL DEFAULT '[]'")?;
     Ok(())
 }
 
@@ -422,18 +423,19 @@ pub struct NewMessage {
     pub body_html: Option<String>,
     pub has_attachments: bool,
     pub body_loaded: bool,
+    pub attachments_json: String,
 }
 
 /// Gibt die ID zurück, wenn die Mail neu ist (None, wenn sie schon bekannt war).
 pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<Option<i64>> {
     let n = conn.execute(
         "INSERT OR IGNORE INTO messages (account_id, folder_id, uid, message_id, subject, from_name, from_addr,
-            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text, attachments_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
         params![
             account_id, folder_id, m.uid, m.message_id, m.subject, m.from_name, m.from_addr, m.to_text,
             m.cc_text, m.date, m.seen as i64, m.flagged as i64, m.preview, m.body_text, m.body_html,
-            m.has_attachments as i64, m.body_loaded as i64, m.bcc_text
+            m.has_attachments as i64, m.body_loaded as i64, m.bcc_text, m.attachments_json
         ],
     )
     .map_err(e)?;
@@ -474,11 +476,32 @@ pub fn unread_inbox_total(conn: &Connection) -> DbResult<i64> {
     .map_err(e)
 }
 
+/// Mails mit Anhängen, aber ohne Anhangsliste (aus älteren Versionen): beim Öffnen neu einlesen.
+pub fn needs_attachment_list(conn: &Connection, id: i64) -> DbResult<bool> {
+    conn.query_row(
+        "SELECT has_attachments = 1 AND attachments_json = '[]' FROM messages WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(e)
+}
+
+/// Mails nach Konto, für Aktionen über mehrere Konten hinweg.
+pub fn accounts_of(conn: &Connection, ids: &[i64]) -> DbResult<Vec<(i64, i64)>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let acc: i64 = conn.query_row("SELECT account_id FROM messages WHERE id = ?1", [id], |r| r.get(0)).map_err(e)?;
+        out.push((*id, acc));
+    }
+    Ok(out)
+}
+
 pub fn update_body(conn: &Connection, id: i64, m: &NewMessage) -> DbResult<()> {
     conn.execute(
-        "UPDATE messages SET body_text = ?1, body_html = ?2, preview = ?3, has_attachments = ?4, body_loaded = 1
+        "UPDATE messages SET body_text = ?1, body_html = ?2, preview = ?3, has_attachments = ?4, body_loaded = 1,
+            attachments_json = ?6
          WHERE id = ?5",
-        params![m.body_text, m.body_html, m.preview, m.has_attachments as i64, id],
+        params![m.body_text, m.body_html, m.preview, m.has_attachments as i64, id, m.attachments_json],
     )
     .map_err(e)?;
     Ok(())
@@ -650,12 +673,13 @@ pub struct MessageDetail {
     pub has_attachments: bool,
     pub body_loaded: bool,
     pub has_remote_images: bool,
+    pub attachments: Vec<crate::mail::AttachmentInfo>,
 }
 
 pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
     conn.query_row(
         "SELECT id, account_id, folder_id, uid, message_id, subject, from_name, from_addr, to_text, cc_text,
-                date, seen, flagged, body_text, body_html, has_attachments, body_loaded, bcc_text, hidden
+                date, seen, flagged, body_text, body_html, has_attachments, body_loaded, bcc_text, hidden, attachments_json
          FROM messages WHERE id = ?1",
         [id],
         |r| {
@@ -680,6 +704,7 @@ pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
                 has_attachments: r.get::<_, i64>(15)? != 0,
                 body_loaded: r.get::<_, i64>(16)? != 0,
                 has_remote_images: false,
+                attachments: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
             })
         },
     )
@@ -839,7 +864,7 @@ mod tests {
             uid, message_id: None, subject: subject.into(), from_name: String::new(), from_addr: String::new(),
             to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: uid as i64, seen: false, flagged: false,
             preview: String::new(), body_text: format!("Text zu {subject}"), body_html: None,
-            has_attachments: false, body_loaded: true,
+            has_attachments: false, body_loaded: true, attachments_json: "[]".into(),
         };
         insert_message(&conn, a1, f1, &msg(1, "Rechnung Konto A")).unwrap();
         insert_message(&conn, a2, f2, &msg(2, "Angebot Konto B")).unwrap();
@@ -893,6 +918,7 @@ mod tests {
             uid: 99, message_id: None, subject: "Neu".into(), from_name: "X".into(), from_addr: "x@y.at".into(),
             to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: 5, seen: false, flagged: false,
             preview: String::new(), body_text: String::new(), body_html: None, has_attachments: false, body_loaded: true,
+            attachments_json: "[]".into(),
         };
         let id = insert_message(&conn, a1, f1, &m).unwrap().expect("neu");
         assert!(insert_message(&conn, a1, f1, &m).unwrap().is_none());

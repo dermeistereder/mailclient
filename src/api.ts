@@ -1,4 +1,4 @@
-import type { Account, Contact, Folder, Identity, MessageDetail, MessageSummary, Outgoing, Scope } from "./types";
+import type { Account, Contact, Folder, Identity, LocalFile, MessageDetail, MessageSummary, Outgoing, Scope } from "./types";
 import { mockApi } from "./mock";
 
 /** true, wenn die Oberfläche in der echten App läuft (und nicht nur im Browser zur Vorschau). */
@@ -29,6 +29,47 @@ const realApi = {
   moveMessages: (ids: number[], folderId: number) => call<void>("move_messages", { ids, folderId }),
   deleteMessages: (ids: number[]) => call<void>("delete_messages", { ids }),
   restoreMessages: (ids: number[]) => call<void>("restore_messages", { ids }),
+  /** "junk" = als Spam markieren, "inbox" = kein Spam */
+  moveToRole: (ids: number[], role: "junk" | "inbox") => call<void>("move_to_role", { ids, role }),
+  setSeenMany: (ids: number[], seen: boolean) => call<void>("set_seen_many", { ids, seen }),
+  openAttachment: (messageId: number, idx: number) => call<void>("open_attachment", { messageId, idx }),
+  /** Fragt nach dem Speicherort; false, wenn abgebrochen */
+  saveAttachment: async (messageId: number, idx: number, name: string) => {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const dest = await save({ defaultPath: name, title: "Anhang speichern" });
+    if (!dest) return false;
+    await call<void>("save_attachment", { messageId, idx, dest });
+    return true;
+  },
+  /** Fragt nach einem Ordner; liefert die Anzahl gespeicherter Dateien oder null */
+  saveAllAttachments: async (messageId: number) => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const dir = await open({ directory: true, title: "Ordner für die Anhänge wählen" });
+    if (!dir || Array.isArray(dir)) return null;
+    return call<number>("save_all_attachments", { messageId, dir });
+  },
+  attachmentPreview: (messageId: number, idx: number) => call<string | null>("attachment_preview", { messageId, idx }),
+  attachmentsAsFiles: (messageId: number) => call<LocalFile[]>("attachments_as_files", { messageId }),
+  /** Dateiauswahl für Anhänge */
+  pickFiles: async (): Promise<LocalFile[]> => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const res = await open({ multiple: true, title: "Dateien anhängen" });
+    if (!res) return [];
+    const paths = Array.isArray(res) ? res : [res];
+    return call<LocalFile[]>("file_info", { paths });
+  },
+  /** Dateien, die aus dem Explorer ins Fenster gezogen werden */
+  onFileDrop: async (cb: (files: LocalFile[]) => void, onHover: (over: boolean) => void) => {
+    const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+    return getCurrentWebview().onDragDropEvent(async (ev) => {
+      if (ev.payload.type === "enter" || ev.payload.type === "over") onHover(true);
+      else if (ev.payload.type === "leave") onHover(false);
+      else if (ev.payload.type === "drop") {
+        onHover(false);
+        cb(await call<LocalFile[]>("file_info", { paths: ev.payload.paths }));
+      }
+    });
+  },
   createFolder: (accountId: number, parentId: number | null, name: string) =>
     call<void>("create_folder", { accountId, parentId, name }),
   sendMail: (mail: Outgoing, discardDraftFrom: number[]) => call<void>("send_mail", { mail, discardDraftFrom }),

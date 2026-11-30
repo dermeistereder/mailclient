@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { ComposeInit, Contact, Outgoing, Sender } from "../types";
+import type { ComposeInit, Contact, LocalFile, Outgoing, Sender } from "../types";
 import { composeBody, composeHtml, initials, newMessageId, signatureHtml } from "../util";
 import { Icon } from "./Icon";
 import { SignatureEditor } from "./SignatureEditor";
+import { fileBadge, formatSize } from "./Attachments";
+
+const MAX_TOTAL = 25 * 1024 * 1024;
 
 interface Props {
   init: ComposeInit;
@@ -129,6 +132,30 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
   const [error, setError] = useState<string | null>(null);
   const [draftState, setDraftState] = useState<string | null>(init.draftId ? "Entwurf vom Server geöffnet" : null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const [files, setFiles] = useState<LocalFile[]>([]);
+  const [dropping, setDropping] = useState(false);
+  const totalSize = files.reduce((n, f) => n + f.size, 0);
+
+  const addFiles = (list: LocalFile[]) => {
+    if (list.length === 0) return;
+    setFiles((cur) => [...cur, ...list.filter((f) => !cur.some((c) => c.path === f.path))]);
+    setChangeCount((n) => n + 1);
+  };
+
+  // Anhänge der Originalmail (Weiterleiten) bzw. des fortgesetzten Entwurfs übernehmen
+  useEffect(() => {
+    if (init.attachmentsFrom === undefined) return;
+    api.attachmentsAsFiles(init.attachmentsFrom).then((list) => setFiles((cur) => [...cur, ...list])).catch(() => {});
+  }, [init.attachmentsFrom]);
+
+  // Dateien aus dem Explorer ins Fenster ziehen
+  useEffect(() => {
+    const off = api.onFileDrop(addFiles, setDropping);
+    return () => {
+      off.then((f) => f());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Entwurf: feste Kennung, und in welchen Konten bereits eine Fassung am Server liegt
   const draftId = useRef(init.draftId ?? newMessageId(sender?.email ?? ""));
@@ -154,7 +181,8 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
     html: composeHtml(body, signature, quote),
     inReplyTo: init.inReplyTo,
     messageId: draftId.current,
-  }), [sender, to, cc, bcc, showCc, subject, body, signature, quote, init.inReplyTo]);
+    attachments: files.map((f) => f.path),
+  }), [sender, to, cc, bcc, showCc, subject, body, signature, quote, init.inReplyTo, files]);
 
   const hasContent = body.trim() !== "" || subject.trim() !== "" || (to.trim() !== "" && to !== init.to);
 
@@ -222,7 +250,7 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
 
   /** Verwerfen löscht auch den Entwurf am Server. */
   const discard = async () => {
-    if (hasContent && !window.confirm("Diese Nachricht verwerfen? Ein gespeicherter Entwurf wird auch am Server entfernt.")) return;
+    if ((hasContent || files.length > 0) && !window.confirm("Diese Nachricht verwerfen? Ein gespeicherter Entwurf wird auch am Server entfernt.")) return;
     await saving.current;
     for (const acc of draftAccounts.current) await api.discardDraft(acc, draftId.current).catch(() => {});
     if (draftAccounts.current.size) onDraftsChanged();
@@ -267,8 +295,16 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
       }}
     >
       <div className="dialog compose" role="dialog" aria-label="Neue E-Mail">
+        {dropping && <div className="drop-hint">Dateien hier loslassen, um sie anzuhängen</div>}
         <div className="dialog-head">
           <span className="dialog-title">{subject || "Neue E-Mail"}</span>
+          <button
+            className="ghost-btn plain"
+            onClick={async () => addFiles(await api.pickFiles().catch(() => []))}
+            title="Dateien anhängen (oder einfach ins Fenster ziehen)"
+          >
+            <Icon name="paperclip" size={15} /> Anhang
+          </button>
           <button className="icon-btn" onClick={discard} aria-label="Verwerfen" title="Verwerfen (löscht auch den Entwurf)">
             <Icon name="trash" />
           </button>
@@ -311,6 +347,32 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
           <label htmlFor="c-subject">Betreff</label>
           <input id="c-subject" type="text" value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} />
         </div>
+        {files.length > 0 && (
+          <div className="compose-atts" aria-label="Anhänge">
+            {files.map((f) => (
+              <span key={f.path} className="compose-att" title={f.path}>
+                <span className="att-icon">{fileBadge(f.name)}</span>
+                <span className="name">{f.name}</span>
+                <span className="size">{formatSize(f.size)}</span>
+                <button
+                  type="button"
+                  aria-label={`${f.name} entfernen`}
+                  onClick={() => {
+                    setFiles((cur) => cur.filter((x) => x.path !== f.path));
+                    touch();
+                  }}
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {totalSize > MAX_TOTAL && (
+          <div className="att-warn">
+            Die Anhänge sind zusammen {formatSize(totalSize)} groß. Die meisten Mail-Anbieter erlauben höchstens 25 MB. Bitte einzelne Dateien entfernen oder einen Link schicken, etwa über OneDrive oder Google Drive.
+          </div>
+        )}
         {sigNote && <div className="info-bar">{sigNote}</div>}
         <div className="compose-scroll">
           <label htmlFor="c-body" className="sr-only">Nachricht</label>

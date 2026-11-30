@@ -27,6 +27,45 @@ pub struct Outgoing {
     pub in_reply_to: Option<String>,
     /// Feste Message-ID, damit Entwürfe am Server wiedererkannt werden.
     pub message_id: Option<String>,
+    /// Dateien auf dem Computer, die angehängt werden
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
+
+/// Obergrenze, die die meisten Anbieter (auch Gmail) akzeptieren, nach Kodierung ca. 25 MB.
+pub const MAX_ATTACHMENT_BYTES: u64 = 25 * 1024 * 1024;
+
+pub fn mime_for(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "pdf" => "application/pdf",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "heic" => "image/heic",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "html" | "htm" => "text/html",
+        "zip" => "application/zip",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odt" => "application/vnd.oasis.opendocument.text",
+        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
+        "eml" => "message/rfc822",
+        "ics" => "text/calendar",
+        "mp3" => "audio/mpeg",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "dwg" => "application/acad",
+        "dxf" => "image/vnd.dxf",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
 }
 
 pub struct Sender {
@@ -133,7 +172,23 @@ pub fn build(sender: &Sender, out: &Outgoing, draft: bool) -> Result<Built, Stri
     }
     let (html, images) = extract_inline_images(&out.html);
     let text = out.text.replace("\r\n", "\n");
-    let html_part = if images.is_empty() {
+    // Anhänge einlesen
+    let mut files = Vec::new();
+    let mut total: u64 = 0;
+    for path in &out.attachments {
+        let p = std::path::Path::new(path);
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Anhang".into());
+        let bytes = std::fs::read(p).map_err(|e| format!("Anhang „{name}“ konnte nicht gelesen werden: {e}"))?;
+        total += bytes.len() as u64;
+        files.push((name, bytes));
+    }
+    if total > MAX_ATTACHMENT_BYTES {
+        return Err(format!(
+            "Die Anhänge sind zusammen {:.1} MB groß. Die meisten Mail-Anbieter erlauben höchstens 25 MB.",
+            total as f64 / 1024.0 / 1024.0
+        ));
+    }
+    let body_part = if images.is_empty() {
         MultiPart::alternative()
             .singlepart(SinglePart::plain(text))
             .singlepart(SinglePart::html(html))
@@ -145,8 +200,18 @@ pub fn build(sender: &Sender, out: &Outgoing, draft: bool) -> Result<Built, Stri
         }
         MultiPart::alternative().singlepart(SinglePart::plain(text)).multipart(related)
     };
+    let full = if files.is_empty() {
+        body_part
+    } else {
+        let mut mixed = MultiPart::mixed().multipart(body_part);
+        for (name, bytes) in files {
+            let ct = ContentType::parse(mime_for(&name)).unwrap_or(ContentType::parse("application/octet-stream").unwrap());
+            mixed = mixed.singlepart(Attachment::new(name).body(bytes, ct));
+        }
+        mixed
+    };
     let mut message = b
-        .multipart(html_part)
+        .multipart(full)
         .map_err(|e| format!("Mail konnte nicht erstellt werden: {e}"))?;
     if draft && !bcc.is_empty() {
         // Im Entwurf soll Bcc sichtbar bleiben, damit man ihn woanders weiterschreiben kann.
@@ -210,6 +275,7 @@ mod tests {
             html: html.into(),
             in_reply_to: None,
             message_id: Some("<entwurf-1@beispiel.at>".into()),
+            attachments: vec![],
         }
     }
 
@@ -245,6 +311,26 @@ mod tests {
         assert_eq!(sent.recipients.len(), 2);
         let draft = build(&sender(), &out("geheim@beispiel.at", "<p>x</p>"), true).unwrap();
         assert!(String::from_utf8_lossy(&draft.raw).contains("Bcc: geheim@beispiel.at"));
+    }
+
+    #[test]
+    fn attachments_are_added_and_can_be_read_back() {
+        let dir = std::env::temp_dir().join(format!("mm-test-{}", rand_suffix()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Angebot Müller.pdf");
+        std::fs::write(&file, b"%PDF-1.4 test").unwrap();
+        let mut o = out("", "<p>Anbei das Angebot</p>");
+        o.attachments = vec![file.to_string_lossy().to_string()];
+        let b = build(&sender(), &o, false).unwrap();
+        let raw = String::from_utf8_lossy(&b.raw);
+        assert!(raw.contains("multipart/mixed"));
+        let list = crate::mail::list_attachments(&b.raw);
+        assert_eq!(list.len(), 1, "{raw}");
+        assert_eq!(list[0].name, "Angebot Müller.pdf");
+        assert_eq!(list[0].mime, "application/pdf");
+        let (_, _, bytes) = crate::mail::extract_attachment(&b.raw, list[0].idx).unwrap();
+        assert_eq!(bytes, b"%PDF-1.4 test");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

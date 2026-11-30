@@ -1,6 +1,6 @@
 // Beispieldaten, damit die Oberfläche auch im Browser (ohne echte Konten) angesehen werden kann.
 import type { Api } from "./api";
-import type { Account, Contact, Folder, Identity, MessageDetail, Outgoing, Scope } from "./types";
+import type { Account, AttachmentInfo, Contact, Folder, Identity, MessageDetail, Outgoing, Scope } from "./types";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -49,6 +49,7 @@ for (const a of accounts) {
   add("Sent", "Gesendet", "sent");
   add("Trash", "Papierkorb", "trash");
   add("Drafts", "Entwürfe", "drafts");
+  add("Junk", "Spam", "junk");
   if (a.id === 1) {
     add("Projekte", "Projekte", null);
     add("Projekte/Badsanierung Huber", "Badsanierung Huber", null);
@@ -96,7 +97,27 @@ let messages: MessageDetail[] = raw.map(([acc, fromName, fromAddr, hoursAgo, see
   bodyHtml: null,
   bodyLoaded: true,
   hasRemoteImages: false,
+  attachments: [] as AttachmentInfo[],
 }));
+// Beispiel mit Anhängen
+messages[0].attachments = [
+  { idx: 0, name: "Grundriss Bad 1. Stock.pdf", mime: "application/pdf", size: 482113 },
+  { idx: 1, name: "Foto Bestand.jpg", mime: "image/jpeg", size: 1843200 },
+];
+messages[0].hasAttachments = true;
+// Beispiel im Spam-Ordner
+messages.push({
+  ...messages[1],
+  id: 500,
+  folderId: folders.find((f) => f.accountId === 1 && f.role === "junk")!.id,
+  accountId: 1,
+  fromName: "Gewinnspiel",
+  fromAddr: "gewinn@spam.example",
+  subject: "Sie haben gewonnen!",
+  preview: "Klicken Sie hier, um Ihren Preis abzuholen.",
+  bodyText: "Klicken Sie hier, um Ihren Preis abzuholen.",
+  seen: false,
+});
 
 const contacts: Contact[] = [
   ...raw.map(([, name, email]) => ({ name, email, source: "seen" })),
@@ -176,6 +197,29 @@ export const mockApi: Api = {
       m.hidden = m.hidden === 0 ? 1 : 2;
     }
   },
+  moveToRole: async (ids, role) => {
+    await wait(300);
+    for (const id of ids) {
+      const m = messages.find((x) => x.id === id)!;
+      m.folderId = folders.find((f) => f.accountId === m.accountId && f.role === role)!.id;
+    }
+  },
+  setSeenMany: async (ids, seen) => {
+    for (const id of ids) messages.find((x) => x.id === id)!.seen = seen;
+  },
+  openAttachment: async (_m, idx) => {
+    window.alert(`(Vorschau) Anhang ${idx + 1} würde jetzt mit dem passenden Programm geöffnet.`);
+  },
+  saveAttachment: async () => true,
+  saveAllAttachments: async (id) => messages.find((x) => x.id === id)!.attachments.length,
+  attachmentPreview: async (_m, idx) =>
+    idx === 1
+      ? "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#cfd8dc"/><path d="M0 120 L60 50 L100 90 L130 60 L160 100 V120Z" fill="#90a4ae"/></svg>')
+      : null,
+  attachmentsAsFiles: async (id) =>
+    messages.find((x) => x.id === id)!.attachments.map((a) => ({ path: `C:/Temp/${a.name}`, name: a.name, size: a.size })),
+  pickFiles: async () => [{ path: "C:/Users/Stephan/Documents/Angebot 2026-118.pdf", name: "Angebot 2026-118.pdf", size: 238400 }],
+  onFileDrop: async () => () => {},
   restoreMessages: async (ids) => {
     for (const id of ids) messages.find((x) => x.id === id)!.hidden = 0;
   },
@@ -207,6 +251,8 @@ export const mockApi: Api = {
       date: Math.floor(Date.now() / 1000),
       seen: true,
       hidden: 0,
+      attachments: m.attachments.map((path, idx) => ({ idx, name: path.split("/").pop()!, mime: "application/pdf", size: 238400 })),
+      hasAttachments: m.attachments.length > 0,
     });
   },
   discardDraft: async (_acc, id) => {
@@ -230,6 +276,8 @@ export const mockApi: Api = {
       preview: m.text.slice(0, 200),
       date: Math.floor(Date.now() / 1000),
       seen: true,
+      attachments: m.attachments.map((path, idx) => ({ idx, name: path.split("/").pop()!, mime: "application/pdf", size: 238400 })),
+      hasAttachments: m.attachments.length > 0,
     });
   },
   searchContacts: async (q) => {

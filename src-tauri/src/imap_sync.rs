@@ -302,6 +302,46 @@ fn sync_account_inner(db: &Db, account_id: i64, on_progress: &dyn Fn(), new_ids:
     if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
 }
 
+/// Holt die komplette Mail (mit Anhängen) vom Server.
+pub fn fetch_raw(db: &Db, message_id: i64) -> Result<Vec<u8>, String> {
+    let conn = db.conn()?;
+    let m = db::get_message(&conn, message_id)?;
+    let (_, path, _) = db::get_folder(&conn, m.folder_id)?;
+    drop(conn);
+    let (_, mut s) = open(db, m.account_id)?;
+    s.select(&path).map_err(e)?;
+    let fx = s.uid_fetch(m.uid.to_string(), "(UID BODY.PEEK[])").map_err(e)?;
+    let _ = s.logout();
+    let f = fx.iter().next().ok_or("Die Mail ist am Server nicht mehr vorhanden.")?;
+    Ok(f.body().ok_or("Die Mail konnte nicht geladen werden.")?.to_vec())
+}
+
+/// Verschiebt Mails (auch aus verschiedenen Konten) in den Ordner mit der angegebenen Rolle
+/// des jeweiligen Kontos, z. B. "junk" (Spam) oder "inbox" (Kein Spam).
+pub fn move_to_role(db: &Db, ids: &[i64], role: &str) -> Result<(), String> {
+    let conn = db.conn()?;
+    let mut by_account: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (id, acc) in db::accounts_of(&conn, ids)? {
+        by_account.entry(acc).or_default().push(id);
+    }
+    let mut targets = Vec::new();
+    for (acc, ids) in by_account {
+        match db::folder_by_role(&conn, acc, role)? {
+            Some((folder, _)) => targets.push((ids, folder)),
+            None => {
+                let name = db::get_account(&conn, acc).map(|a| a.name).unwrap_or_default();
+                let what = if role == "junk" { "Spam-Ordner" } else { "Posteingang" };
+                return Err(format!("Das Konto „{name}“ hat keinen {what} am Server."));
+            }
+        }
+    }
+    drop(conn);
+    for (ids, folder) in targets {
+        move_messages(db, &ids, folder)?;
+    }
+    Ok(())
+}
+
 /// Lädt den vollständigen Inhalt einer großen Mail nach.
 pub fn load_body(db: &Db, message_id: i64) -> Result<(), String> {
     let conn = db.conn()?;

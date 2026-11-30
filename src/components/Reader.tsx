@@ -3,6 +3,7 @@ import { api } from "../api";
 import type { Account, Folder, MessageDetail } from "../types";
 import { initials, longDate, ROLE_NAMES, senderLabel } from "../util";
 import { Icon } from "./Icon";
+import { AttachmentList } from "./Attachments";
 
 interface Props {
   detail: MessageDetail | null;
@@ -19,6 +20,8 @@ interface Props {
   onRestore: () => void;
   onContinueDraft: () => void;
   onMailto: (to: string) => void;
+  onSpam: (spam: boolean) => void;
+  canSpam: boolean;
 }
 
 const FRAME_CSS = `
@@ -192,6 +195,17 @@ export function Reader(p: Props) {
           <button className="ghost-btn" onClick={p.onForward}>
             <Icon name="forward" size={15} /> Weiterleiten
           </button>
+          {p.folder?.role === "junk" ? (
+            <button className="ghost-btn" onClick={() => p.onSpam(false)} title="In den Posteingang verschieben">
+              <Icon name="inbox" size={15} /> Kein Spam
+            </button>
+          ) : (
+            p.canSpam && (
+              <button className="ghost-btn" onClick={() => p.onSpam(true)} title="In den Spam-Ordner verschieben">
+                <Icon name="junk" size={15} /> Spam
+              </button>
+            )
+          )}
           <button className="ghost-btn" onClick={p.onToggleSeen}>
             <Icon name="unread" size={15} /> {d.seen ? "Als ungelesen markieren" : "Als gelesen markieren"}
           </button>
@@ -240,6 +254,7 @@ export function Reader(p: Props) {
             {linkify(d.bodyText)}
           </div>
         )}
+        <AttachmentList messageId={d.id} list={d.attachments ?? []} onFlash={p.onFlash} />
       </div>
     </article>
   );

@@ -9,6 +9,7 @@ import { AccountDialog } from "./components/AccountDialog";
 import { Icon } from "./components/Icon";
 import { ROLE_NAMES, parseDraft, quoteFor } from "./util";
 import { Splitter, useStoredWidth } from "./components/Splitter";
+import { MultiPanel } from "./components/MultiPanel";
 
 const PAGE = 200;
 const AUTO_SYNC_MS = 5 * 60 * 1000;
@@ -25,6 +26,9 @@ export default function App() {
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** Mehrfachauswahl (Umschalt/Strg+Klick); leer = nur selectedId */
+  const [multi, setMulti] = useState<number[]>([]);
+  const anchor = useRef<number | null>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [allowRemote, setAllowRemote] = useState(false);
@@ -290,6 +294,7 @@ export default function App() {
       inReplyTo: null,
       draftId: detail.messageId ?? undefined,
       draftAccountId: detail.accountId,
+      attachmentsFrom: detail.attachments.length ? detail.id : undefined,
     });
   };
 
@@ -328,14 +333,59 @@ export default function App() {
       `An: ${detail.toText}`,
       "",
     ].join("\n");
-    setCompose({ senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`), to: "", cc: "", subject, quote: header + detail.bodyText, inReplyTo: null });
+    setCompose({
+      senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`),
+      to: "",
+      cc: "",
+      subject,
+      quote: header + detail.bodyText,
+      inReplyTo: null,
+      // Weiterleiten nimmt die Anhänge der Originalmail mit
+      attachmentsFrom: detail.attachments.length ? detail.id : undefined,
+    });
   };
 
+  const selectedIds: number[] = multi.length > 1 ? multi : selectedId !== null ? [selectedId] : [];
+
+  /** Klick in der Liste: normal = eine Mail, Strg = dazu/weg, Umschalt = Bereich */
+  const select = (id: number, mods: { shift: boolean; ctrl: boolean }) => {
+    if (mods.shift && anchor.current !== null) {
+      const a = messages.findIndex((m) => m.id === anchor.current);
+      const b = messages.findIndex((m) => m.id === id);
+      if (a >= 0 && b >= 0) {
+        const [from, to] = a < b ? [a, b] : [b, a];
+        setMulti(messages.slice(from, to + 1).map((m) => m.id));
+        setSelectedId(id);
+        return;
+      }
+    }
+    if (mods.ctrl) {
+      const current = selectedIds;
+      const next = current.includes(id) ? current.filter((x) => x !== id) : [...current, id];
+      anchor.current = id;
+      setMulti(next.length > 1 ? next : []);
+      setSelectedId(next.includes(id) ? id : next[next.length - 1] ?? null);
+      return;
+    }
+    anchor.current = id;
+    setMulti([]);
+    setSelectedId(id);
+  };
+
+  // Mehrfachauswahl bereinigen, wenn Mails aus der Liste verschwinden
+  useEffect(() => {
+    setMulti((cur) => {
+      const next = cur.filter((id) => messages.some((m) => m.id === id));
+      return next.length === cur.length ? cur : next.length > 1 ? next : [];
+    });
+  }, [messages]);
+
   const removeFromList = (ids: number[]) => {
-    const idx = messages.findIndex((m) => m.id === ids[0]);
+    const idx = messages.findIndex((m) => ids.includes(m.id));
     const rest = messages.filter((m) => !ids.includes(m.id));
     setMessages(rest);
-    setSelectedId(rest[Math.min(idx, rest.length - 1)]?.id ?? null);
+    setMulti([]);
+    setSelectedId(rest[Math.min(Math.max(idx, 0), rest.length - 1)]?.id ?? null);
   };
 
   /** Löschen nur in der App, am Server bleibt alles. */
@@ -370,6 +420,27 @@ export default function App() {
     refresh();
   };
 
+  /** Spam bzw. Kein Spam: am Server verschieben */
+  const markSpam = async (ids: number[], spam: boolean) => {
+    if (ids.length === 0) return;
+    removeFromList(ids);
+    try {
+      await api.moveToRole(ids, spam ? "junk" : "inbox");
+      const n = ids.length === 1 ? "Die Mail" : `${ids.length} Mails`;
+      flash(spam ? `${n} in den Spam-Ordner verschoben` : `${n} in den Posteingang verschoben`);
+    } catch (e) {
+      flash(String(e));
+    }
+    refresh();
+  };
+
+  const setSeenFor = async (ids: number[], seen: boolean) => {
+    setMessages((l) => l.map((m) => (ids.includes(m.id) ? { ...m, seen } : m)));
+    if (detail && ids.includes(detail.id)) setDetail({ ...detail, seen });
+    await api.setSeenMany(ids, seen).catch((e) => flash(String(e)));
+    loadMeta();
+  };
+
   const toggleSeen = async () => {
     if (!detail) return;
     const seen = !detail.seen;
@@ -396,13 +467,22 @@ export default function App() {
       if (compose || accountDialog || t.closest("input, textarea, select, [contenteditable]")) return;
       const idx = messages.findIndex((m) => m.id === selectedId);
       if (e.key === "ArrowDown" && idx < messages.length - 1) {
-        setSelectedId(messages[idx + 1].id);
+        const next = messages[idx + 1].id;
+        if (e.shiftKey) select(next, { shift: true, ctrl: false });
+        else select(next, { shift: false, ctrl: false });
         e.preventDefault();
       } else if (e.key === "ArrowUp" && idx > 0) {
-        setSelectedId(messages[idx - 1].id);
+        const prev = messages[idx - 1].id;
+        if (e.shiftKey) select(prev, { shift: true, ctrl: false });
+        else select(prev, { shift: false, ctrl: false });
         e.preventDefault();
-      } else if (e.key === "Delete" && selectedId !== null) {
-        del([selectedId]);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && messages.length > 0) {
+        setMulti(messages.map((m) => m.id));
+        e.preventDefault();
+      } else if (e.key === "Escape" && multi.length > 1) {
+        setMulti([]);
+      } else if (e.key === "Delete" && selectedIds.length > 0) {
+        del(selectedIds);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "n") {
         newMail();
         e.preventDefault();
@@ -417,6 +497,13 @@ export default function App() {
 
   const unreadInbox = (accountId: number) =>
     folders.filter((f) => f.accountId === accountId && f.role === "inbox").reduce((n, f) => n + f.unread, 0);
+
+  const roleOf = (id: number) => {
+    const m = messages.find((x) => x.id === id);
+    return m ? folderById.get(m.folderId)?.role ?? null : null;
+  };
+  /** Spam markieren ergibt nur im Posteingang und in eigenen Ordnern Sinn */
+  const spamable = (role: string | null) => role === null || role === "inbox" || role === "archive";
 
   const moveTargets = detail ? folders.filter((f) => f.accountId === detail.accountId && f.selectable && f.id !== detail.folderId) : [];
 
@@ -452,7 +539,7 @@ export default function App() {
           <button className="icon-btn" onClick={forward} disabled={!detail} aria-label="Weiterleiten" title="Weiterleiten">
             <Icon name="forward" />
           </button>
-          <button className="icon-btn" onClick={() => detail && del([detail.id])} disabled={!detail} aria-label="In der App löschen" title="In der App löschen, am Server bleibt die Mail (Entf)">
+          <button className="icon-btn" onClick={() => del(selectedIds)} disabled={selectedIds.length === 0} aria-label="In der App löschen" title="In der App löschen, am Server bleibt die Mail (Entf)">
             <Icon name="trash" />
           </button>
           <button className="primary-btn" onClick={newMail} title="Neue E-Mail (Strg+N)">
@@ -504,7 +591,8 @@ export default function App() {
         <MessageList
           messages={messages}
           selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedIds={selectedIds}
+          onSelect={select}
           accountById={accountById}
           showAccount={multiAccount}
           searching={searching}
@@ -514,6 +602,20 @@ export default function App() {
           onAddAccount={accounts.length === 0 ? () => setAccountDialog("new") : undefined}
         />
         <Splitter label="Breite der Mail-Liste" width={listWidth} onChange={(w) => setListWidth(w < 0 ? 370 : w)} />
+        {selectedIds.length > 1 ? (
+          <MultiPanel
+            count={selectedIds.length}
+            allSpam={selectedIds.every((id) => roleOf(id) === "junk")}
+            canSpam={selectedIds.every((id) => spamable(roleOf(id)))}
+            anyUnread={messages.some((m) => selectedIds.includes(m.id) && !m.seen)}
+            deletedView={scope.kind === "deleted" && !searching}
+            onDelete={() => del(selectedIds)}
+            onSeen={(seen) => setSeenFor(selectedIds, seen)}
+            onSpam={(spam) => markSpam(selectedIds, spam)}
+            onRestore={() => restore(selectedIds)}
+            onClear={() => setMulti([])}
+          />
+        ) : (
         <Reader
           detail={detail}
           error={detailError}
@@ -529,7 +631,10 @@ export default function App() {
           onRestore={() => detail && restore([detail.id])}
           onContinueDraft={continueDraft}
           onMailto={mailTo}
+          onSpam={(spam) => detail && markSpam([detail.id], spam)}
+          canSpam={detail ? spamable(folderById.get(detail.folderId)?.role ?? null) : false}
         />
+        )}
       </div>
 
       {compose && (

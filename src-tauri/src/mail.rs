@@ -54,6 +54,71 @@ pub fn make_preview(text: &str) -> String {
     out.chars().take(220).collect()
 }
 
+/// Ein Anhang einer empfangenen Mail (ohne Inhalt; der wird bei Bedarf aus der Mail geholt).
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentInfo {
+    /// Position unter den Anhängen der Mail
+    pub idx: usize,
+    pub name: String,
+    pub mime: String,
+    pub size: usize,
+}
+
+fn mime_of(part: &mail_parser::MessagePart) -> String {
+    part.content_type()
+        .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")).to_ascii_lowercase())
+        .unwrap_or_else(|| "application/octet-stream".into())
+}
+
+fn extension_for(mime: &str) -> &'static str {
+    match mime {
+        "application/pdf" => ".pdf",
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "message/rfc822" => ".eml",
+        "text/calendar" => ".ics",
+        "text/plain" => ".txt",
+        _ => "",
+    }
+}
+
+fn part_name(part: &mail_parser::MessagePart, idx: usize) -> String {
+    let mime = mime_of(part);
+    match part.attachment_name() {
+        Some(n) if !n.trim().is_empty() => n.trim().to_string(),
+        _ => format!("Anhang {}{}", idx + 1, extension_for(&mime)),
+    }
+}
+
+/// Anhänge, die man sehen soll: ohne eingebettete Bilder, die im HTML-Text schon angezeigt werden.
+fn visible_attachments(m: &mail_parser::Message) -> Vec<AttachmentInfo> {
+    let html = m.body_html(0).map(|h| h.to_string()).unwrap_or_default();
+    let mut out = Vec::new();
+    for (idx, part) in m.attachments().enumerate() {
+        if let Some(cid) = part.content_id() {
+            let cid = cid.trim_matches(|c| c == '<' || c == '>');
+            if !cid.is_empty() && html.contains(&format!("cid:{cid}")) {
+                continue;
+            }
+        }
+        out.push(AttachmentInfo { idx, name: part_name(part, idx), mime: mime_of(part), size: part.contents().len() });
+    }
+    out
+}
+
+/// Holt Name, Typ und Inhalt eines Anhangs aus der rohen Mail.
+pub fn extract_attachment(raw: &[u8], idx: usize) -> Option<(String, String, Vec<u8>)> {
+    let m = MessageParser::default().parse(raw)?;
+    let part = m.attachment(idx)?;
+    Some((part_name(part, idx), mime_of(part), part.contents().to_vec()))
+}
+
+pub fn list_attachments(raw: &[u8]) -> Vec<AttachmentInfo> {
+    MessageParser::default().parse(raw).map(|m| visible_attachments(&m)).unwrap_or_default()
+}
+
 pub struct Parsed {
     pub msg: NewMessage,
     pub from: Vec<Addr>,
@@ -83,6 +148,7 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
                 body_html: None,
                 has_attachments: false,
                 body_loaded: full,
+                attachments_json: "[]".into(),
             },
             from: vec![],
             to: vec![],
@@ -121,13 +187,25 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
             preview: make_preview(&body_text),
             body_text,
             body_html,
-            has_attachments: m.attachment_count() > 0,
+            has_attachments: if full { !visible_attachments(&m).is_empty() } else { m.attachment_count() > 0 || header_says_mixed(&m) },
             body_loaded: full,
+            attachments_json: if full {
+                serde_json::to_string(&visible_attachments(&m)).unwrap_or_else(|_| "[]".into())
+            } else {
+                "[]".into()
+            },
         },
         from,
         to,
         cc,
     }
+}
+
+/// Bei nur geladener Kopfzeile: multipart/mixed deutet auf Anhänge hin.
+fn header_says_mixed(m: &mail_parser::Message) -> bool {
+    m.content_type()
+        .map(|c| c.ctype().eq_ignore_ascii_case("multipart") && c.subtype().map(|s| s.eq_ignore_ascii_case("mixed")).unwrap_or(false))
+        .unwrap_or(false)
 }
 
 /// Eingebettete Bilder (z. B. Logos in Signaturen) werden als "cid:" referenziert.
@@ -205,6 +283,31 @@ mod tests {
         assert_eq!(p.msg.from_addr, "m@beispiel.at");
         assert_eq!(p.msg.preview, "Guten Morgen, anbei die Maße.");
         assert!(p.msg.date > 0);
+    }
+
+    #[test]
+    fn lists_and_extracts_attachments_but_not_inline_logos() {
+        let raw = concat!(
+            "From: a@b.at\r\nTo: c@d.at\r\nSubject: Anhang\r\nMIME-Version: 1.0\r\n",
+            "Content-Type: multipart/mixed; boundary=\"X\"\r\n\r\n",
+            "--X\r\nContent-Type: multipart/related; boundary=\"Y\"\r\n\r\n",
+            "--Y\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hallo <img src=\"cid:logo@x\"></p>\r\n",
+            "--Y\r\nContent-Type: image/png\r\nContent-ID: <logo@x>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n",
+            "--Y--\r\n",
+            "--X\r\nContent-Type: application/pdf; name=\"Angebot 2026.pdf\"\r\nContent-Disposition: attachment; filename=\"Angebot 2026.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n",
+            "--X--\r\n"
+        )
+        .as_bytes();
+        let list = list_attachments(raw);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "Angebot 2026.pdf");
+        assert_eq!(list[0].mime, "application/pdf");
+        let (name, _, bytes) = extract_attachment(raw, list[0].idx).unwrap();
+        assert_eq!(name, "Angebot 2026.pdf");
+        assert!(bytes.starts_with(b"%PDF"));
+        let p = parse(raw, 1, 0, false, false, true);
+        assert!(p.msg.has_attachments);
+        assert!(p.msg.attachments_json.contains("Angebot 2026.pdf"));
     }
 
     #[test]

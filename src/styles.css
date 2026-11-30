@@ -278,3 +278,45 @@ body.resizing iframe { pointer-events: none; }
 
 .form-grid .check { display: flex; align-items: center; gap: 8px; color: var(--text); }
 .form-grid .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+/* ---------- Mehrfachauswahl ---------- */
+.multi { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 40px; text-align: center; }
+.multi h2 { margin: 0; font-size: 18px; font-weight: 600; }
+.multi-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+.multi p { margin: 4px 0 0; line-height: 1.6; max-width: 420px; }
+.multi-stack { position: relative; width: 86px; height: 64px; margin-bottom: 6px; }
+.multi-stack span { position: absolute; inset: 0; border-radius: 8px; background: #fff; border: 1px solid var(--line); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06); }
+.multi-stack span:nth-child(1) { transform: rotate(-8deg) translate(-6px, 4px); }
+.multi-stack span:nth-child(2) { transform: rotate(5deg) translate(6px, 2px); }
+.multi-stack span:nth-child(3) { background: var(--accent-soft); border-color: #c9d7f2; }
+
+/* ---------- Anhänge ---------- */
+.attachments { border-top: 1px solid var(--line-soft); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+.att-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.att-head .link-btn { margin-left: auto; }
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.att-tile { border: 1px solid var(--line); border-radius: 10px; background: #fff; display: flex; flex-direction: column; overflow: hidden; }
+.att-tile.busy { opacity: 0.6; }
+.att-main { display: flex; align-items: center; gap: 10px; padding: 10px; border: 0; background: transparent; text-align: left; min-width: 0; }
+.att-main:hover { background: var(--bar); }
+.att-icon { width: 40px; height: 40px; flex: none; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; letter-spacing: 0.03em; }
+.att-thumb { width: 40px; height: 40px; flex: none; border-radius: 7px; object-fit: cover; background: var(--bar); }
+.att-text { min-width: 0; display: flex; flex-direction: column; }
+.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.att-size { font-size: 12px; color: var(--muted); }
+.att-actions { display: flex; border-top: 1px solid var(--line-soft); }
+.mini-btn { flex: 1; border: 0; background: transparent; padding: 6px; font-size: 12px; color: var(--accent); font-weight: 500; }
+.mini-btn + .mini-btn { border-left: 1px solid var(--line-soft); }
+.mini-btn:hover { background: var(--accent-soft); }
+
+/* Anhänge beim Verfassen */
+.compose-atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); }
+.compose-att { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); font-size: 12px; }
+.compose-att .att-icon { width: 26px; height: 26px; font-size: 8px; border-radius: 5px; }
+.compose-att .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compose-att .size { color: var(--muted); flex: none; }
+.compose-att button { width: 22px; height: 22px; border: 0; background: transparent; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
+.compose-att button:hover { background: var(--hover); color: var(--text); }
+.att-warn { padding: 6px 16px; font-size: 12px; color: #7a4e00; background: #fdf6e7; border-bottom: 1px solid #f0e0b8; }
+.drop-hint { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(31, 95, 204, 0.08); border: 2px dashed var(--accent); border-radius: 12px; color: var(--accent); font-weight: 600; font-size: 15px; pointer-events: none; }
+.compose { position: relative; }

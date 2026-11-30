@@ -7,7 +7,9 @@ import { Icon } from "./Icon";
 interface Props {
   messages: MessageSummary[];
   selectedId: number | null;
-  onSelect: (id: number) => void;
+  /** Alle markierten Mails (bei Mehrfachauswahl mehr als eine) */
+  selectedIds: number[];
+  onSelect: (id: number, mods: { shift: boolean; ctrl: boolean }) => void;
   accountById: Map<number, Account>;
   showAccount: boolean;
   searching: boolean;
@@ -39,16 +41,24 @@ export function MessageList(p: Props) {
       >
         {p.messages.map((m) => {
           const acc = p.accountById.get(m.accountId);
-          const on = m.id === p.selectedId;
+          const on = p.selectedIds.includes(m.id);
           return (
             <button
               key={m.id}
               data-id={m.id}
               className={"row" + (on ? " selected" : "") + (m.seen ? "" : " unread")}
-              onClick={() => p.onSelect(m.id)}
+              onClick={(e) => p.onSelect(m.id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey })}
+              onMouseDown={(e) => {
+                // Umschalt+Klick soll keinen Text markieren
+                if (e.shiftKey) e.preventDefault();
+              }}
               draggable
               onDragStart={(e) => {
-                e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ ids: [m.id], accountId: m.accountId }));
+                // Mehrere markierte Mails gemeinsam ziehen (nur die aus demselben Konto)
+                const ids = on
+                  ? p.messages.filter((x) => p.selectedIds.includes(x.id) && x.accountId === m.accountId).map((x) => x.id)
+                  : [m.id];
+                e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ ids, accountId: m.accountId }));
                 e.dataTransfer.effectAllowed = "move";
               }}
             >

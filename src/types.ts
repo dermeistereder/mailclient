@@ -67,6 +67,20 @@ export interface MessageSummary {
   hasAttachments: boolean;
 }
 
+export interface AttachmentInfo {
+  idx: number;
+  name: string;
+  mime: string;
+  size: number;
+}
+
+/** Datei auf dem Computer (Anhang beim Verfassen) */
+export interface LocalFile {
+  path: string;
+  name: string;
+  size: number;
+}
+
 export interface MessageDetail extends MessageSummary {
   uid: number;
   messageId: string | null;
@@ -78,6 +92,7 @@ export interface MessageDetail extends MessageSummary {
   bodyHtml: string | null;
   bodyLoaded: boolean;
   hasRemoteImages: boolean;
+  attachments: AttachmentInfo[];
 }
 
 export interface Contact {
@@ -103,6 +118,7 @@ export interface Outgoing {
   html: string;
   inReplyTo: string | null;
   messageId: string | null;
+  attachments: string[];
 }
 
 export interface ComposeInit {
@@ -119,4 +135,6 @@ export interface ComposeInit {
   /** Message-ID eines am Server gespeicherten Entwurfs, der fortgesetzt wird */
   draftId?: string;
   draftAccountId?: number;
+  /** Anhänge der Originalmail (Weiterleiten) oder des fortgesetzten Entwurfs */
+  attachmentsFrom?: number;
 }

@@ -11,7 +11,7 @@ https://github.com/dermeistereder/mailclient/releases/latest
 Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
 Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
 
-## Was er kann (Version 0.3)
+## Was er kann (Version 0.4)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
@@ -22,6 +22,9 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Signaturen mit Bildern und HTML:** Editor mit fett, kursiv, Link und Bild, umschaltbar auf HTML-Code. Mails werden als HTML mit zusätzlicher Textfassung verschickt, Bilder als eingebettete Anhänge.
 - **Verfassen:** An, Cc und Bcc mit Vorschlägen aus den Kontakten. Wechselt man den Absender, wird nur die Signatur getauscht, Text und Empfänger bleiben.
 - **Google:** Anmeldung über das Google-Fenster (auch Google Workspace). Google Kontakte werden abgeglichen, Absender lassen sich mit einem Klick dort speichern.
+- **Mehrere Mails auf einmal:** Umschalt+Klick markiert einen Bereich, Strg+Klick einzelne Mails, Strg+A alle. Danach gemeinsam löschen, als gelesen/ungelesen markieren, als Spam markieren oder in einen Ordner ziehen.
+- **Spam:** „Spam“ verschiebt Mails am Server in den Spam-Ordner, „Kein Spam“ zurück in den Posteingang. Das trainiert auch den Spamfilter des Anbieters.
+- **Anhänge:** beim Schreiben über „Anhang“ oder per Ziehen aus dem Explorer, mit Hinweis ab 25 MB. Empfangene Anhänge erscheinen unter dem Text, Doppelklick öffnet sie, „Speichern“ bzw. „Alle speichern“ legt sie ab, Bilder mit Vorschau. Weiterleiten nimmt die Anhänge mit.
 - **Spaltenbreiten** per Maus verstellbar (Doppelklick setzt zurück). Die App merkt sie sich.
 - **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt. Passwörter liegen in der Windows-Anmeldeinformationsverwaltung.
 - **Neue Mails sofort:** MeisterMail hält zu jedem Posteingang eine Verbindung offen, der Server meldet neue Mails innerhalb von Sekunden. Zusätzlich Abgleich aller Ordner beim Start, alle 5 Minuten und auf Knopfdruck.
@@ -72,4 +75,3 @@ Datenschutzerklärung: [PRIVACY.md](PRIVACY.md)
 
 ## Geplant
 
-- Anhänge ansehen, speichern und mitschicken

@@ -1,3 +1,4 @@
+mod attachments;
 mod db;
 mod google;
 mod imap_sync;
@@ -185,8 +186,9 @@ fn deleted_count(state: State<AppState>) -> R<i64> {
 }
 
 #[tauri::command]
-async fn get_message(state: State<'_, AppState>, id: i64, allow_remote: bool) -> R<MessageDetail> {
+async fn get_message(app: AppHandle, state: State<'_, AppState>, id: i64, allow_remote: bool) -> R<MessageDetail> {
     let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
     blocking(move || {
         let conn = db.conn()?;
         let mut m = db::get_message(&conn, id)?;
@@ -194,6 +196,12 @@ async fn get_message(state: State<'_, AppState>, id: i64, allow_remote: bool) ->
             drop(conn);
             imap_sync::load_body(&db, id)?;
             m = db::get_message(&db.conn()?, id)?;
+        } else if db::needs_attachment_list(&conn, id)? {
+            drop(conn);
+            // Mails aus älteren Versionen kennen ihre Anhänge noch nicht.
+            if attachments::refresh_list(&db, &cache, id).is_ok() {
+                m = db::get_message(&db.conn()?, id)?;
+            }
         }
         if let Some(html) = &m.body_html {
             let (clean, blocked) = mail::sanitize_html(html, allow_remote);
@@ -233,6 +241,80 @@ async fn move_messages(state: State<'_, AppState>, ids: Vec<i64>, folder_id: i64
 #[tauri::command]
 fn delete_messages(state: State<AppState>, ids: Vec<i64>) -> R<()> {
     db::hide_messages(&state.db.conn()?, &ids)
+}
+
+/// "Spam" bzw. "Kein Spam": am Server in den Spam-Ordner bzw. Posteingang des jeweiligen Kontos.
+#[tauri::command]
+async fn move_to_role(state: State<'_, AppState>, ids: Vec<i64>, role: String) -> R<()> {
+    if role != "junk" && role != "inbox" {
+        return Err("Unbekanntes Ziel".into());
+    }
+    let db = state.db.clone();
+    blocking(move || imap_sync::move_to_role(&db, &ids, &role)).await
+}
+
+#[tauri::command]
+async fn set_seen_many(state: State<'_, AppState>, ids: Vec<i64>, seen: bool) -> R<()> {
+    let db = state.db.clone();
+    blocking(move || {
+        for id in &ids {
+            let m = db::get_message(&db.conn()?, *id)?;
+            db::set_flags(&db.conn()?, *id, seen, m.flagged)?;
+        }
+        // Am Server im Hintergrund nachziehen
+        let db2 = db.clone();
+        std::thread::spawn(move || {
+            for id in ids {
+                let _ = imap_sync::set_seen(&db2, id, seen);
+            }
+        });
+        Ok(())
+    })
+    .await
+}
+
+// ---------- Anhänge ----------
+
+#[tauri::command]
+async fn open_attachment(app: AppHandle, state: State<'_, AppState>, message_id: i64, idx: usize) -> R<()> {
+    let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
+    let f = blocking(move || attachments::materialize(&db, &cache, message_id, idx)).await?;
+    app.opener().open_path(f.path, None::<&str>).map_err(|e| format!("Datei konnte nicht geöffnet werden: {e}"))
+}
+
+#[tauri::command]
+async fn save_attachment(app: AppHandle, state: State<'_, AppState>, message_id: i64, idx: usize, dest: String) -> R<()> {
+    let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
+    blocking(move || attachments::save_to(&db, &cache, message_id, idx, std::path::Path::new(&dest))).await
+}
+
+#[tauri::command]
+async fn save_all_attachments(app: AppHandle, state: State<'_, AppState>, message_id: i64, dir: String) -> R<usize> {
+    let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
+    blocking(move || attachments::save_all(&db, &cache, message_id, std::path::Path::new(&dir))).await
+}
+
+#[tauri::command]
+async fn attachment_preview(app: AppHandle, state: State<'_, AppState>, message_id: i64, idx: usize) -> R<Option<String>> {
+    let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
+    blocking(move || attachments::preview(&db, &cache, message_id, idx)).await
+}
+
+/// Anhänge einer Mail als Dateien bereitstellen (Weiterleiten, Entwurf fortsetzen).
+#[tauri::command]
+async fn attachments_as_files(app: AppHandle, state: State<'_, AppState>, message_id: i64) -> R<Vec<attachments::LocalFile>> {
+    let db = state.db.clone();
+    let cache = attachments::cache_dir(&app);
+    blocking(move || attachments::materialize_all(&db, &cache, message_id)).await
+}
+
+#[tauri::command]
+fn file_info(paths: Vec<String>) -> Vec<attachments::LocalFile> {
+    attachments::file_info(&paths)
 }
 
 #[tauri::command]
@@ -415,6 +497,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -441,6 +524,14 @@ pub fn run() {
             move_messages,
             delete_messages,
             restore_messages,
+            move_to_role,
+            set_seen_many,
+            open_attachment,
+            save_attachment,
+            save_all_attachments,
+            attachment_preview,
+            attachments_as_files,
+            file_info,
             create_folder,
             send_mail,
             save_draft,
