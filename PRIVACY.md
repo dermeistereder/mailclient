@@ -44,4 +44,4 @@ Beim Deinstallieren bleiben die lokalen Daten im Ordner `%APPDATA%\at.meisterede
 
 ## Kontakt
 
-[NAME], [E-MAIL-ADRESSE]
+Stephan Eder, derstephaneder@gmail.com
