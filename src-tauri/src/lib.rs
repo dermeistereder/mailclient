@@ -312,6 +312,16 @@ async fn attachments_as_files(app: AppHandle, state: State<'_, AppState>, messag
     blocking(move || attachments::materialize_all(&db, &cache, message_id)).await
 }
 
+/// Öffnet eine Datei auf dem Computer (z. B. einen Anhang vor dem Senden) im passenden Programm.
+#[tauri::command]
+fn open_local_file(app: AppHandle, path: String) -> R<()> {
+    let p = std::path::Path::new(&path);
+    if !p.is_file() {
+        return Err(format!("Die Datei gibt es nicht mehr: {path}"));
+    }
+    app.opener().open_path(path, None::<&str>).map_err(|e| format!("Datei konnte nicht geöffnet werden: {e}"))
+}
+
 #[tauri::command]
 fn file_info(paths: Vec<String>) -> Vec<attachments::LocalFile> {
     attachments::file_info(&paths)
@@ -532,6 +542,7 @@ pub fn run() {
             attachment_preview,
             attachments_as_files,
             file_info,
+            open_local_file,
             create_folder,
             send_mail,
             save_draft,

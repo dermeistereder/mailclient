@@ -350,7 +350,16 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
         {files.length > 0 && (
           <div className="compose-atts" aria-label="Anhänge">
             {files.map((f) => (
-              <span key={f.path} className="compose-att" title={f.path}>
+              <span
+                key={f.path}
+                className="compose-att"
+                title={`${f.path}\nDoppelklick öffnet die Datei`}
+                tabIndex={0}
+                onDoubleClick={() => api.openLocalFile(f.path).catch((e) => setError(String(e)))}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") api.openLocalFile(f.path).catch((err) => setError(String(err)));
+                }}
+              >
                 <span className="att-icon">{fileBadge(f.name)}</span>
                 <span className="name">{f.name}</span>
                 <span className="size">{formatSize(f.size)}</span>

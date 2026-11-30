@@ -49,6 +49,7 @@ const realApi = {
     return call<number>("save_all_attachments", { messageId, dir });
   },
   attachmentPreview: (messageId: number, idx: number) => call<string | null>("attachment_preview", { messageId, idx }),
+  openLocalFile: (path: string) => call<void>("open_local_file", { path }),
   attachmentsAsFiles: (messageId: number) => call<LocalFile[]>("attachments_as_files", { messageId }),
   /** Dateiauswahl für Anhänge */
   pickFiles: async (): Promise<LocalFile[]> => {

@@ -311,7 +311,7 @@ body.resizing iframe { pointer-events: none; }
 
 /* Anhänge beim Verfassen */
 .compose-atts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line-soft); }
-.compose-att { display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); font-size: 12px; }
+.compose-att { cursor: default; user-select: none; display: inline-flex; align-items: center; gap: 8px; max-width: 280px; padding: 4px 4px 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bar); font-size: 12px; }
 .compose-att .att-icon { width: 26px; height: 26px; font-size: 8px; border-radius: 5px; }
 .compose-att .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .compose-att .size { color: var(--muted); flex: none; }
@@ -320,3 +320,5 @@ body.resizing iframe { pointer-events: none; }
 .att-warn { padding: 6px 16px; font-size: 12px; color: #7a4e00; background: #fdf6e7; border-bottom: 1px solid #f0e0b8; }
 .drop-hint { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: rgba(31, 95, 204, 0.08); border: 2px dashed var(--accent); border-radius: 12px; color: var(--accent); font-weight: 600; font-size: 15px; pointer-events: none; }
 .compose { position: relative; }
+
+.compose-att:hover { border-color: #c9d0dc; background: #eef0f4; }

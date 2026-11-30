@@ -216,6 +216,9 @@ export const mockApi: Api = {
     idx === 1
       ? "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#cfd8dc"/><path d="M0 120 L60 50 L100 90 L130 60 L160 100 V120Z" fill="#90a4ae"/></svg>')
       : null,
+  openLocalFile: async (path) => {
+    window.alert(`(Vorschau) ${path} würde jetzt geöffnet.`);
+  },
   attachmentsAsFiles: async (id) =>
     messages.find((x) => x.id === id)!.attachments.map((a) => ({ path: `C:/Temp/${a.name}`, name: a.name, size: a.size })),
   pickFiles: async () => [{ path: "C:/Users/Stephan/Documents/Angebot 2026-118.pdf", name: "Angebot 2026-118.pdf", size: 238400 }],
