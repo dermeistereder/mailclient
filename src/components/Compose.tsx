@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ComposeInit, Contact, LocalFile, Outgoing, Sender } from "../types";
-import { composeBody, composeHtml, formatAddress, initials, newMessageId, signatureHtml, splitRecipients } from "../util";
+import { composeBody, composeHtml, formatAddress, htmlToText, initials, newMessageId, signatureHtml, splitRecipients } from "../util";
+import { RichEditor, type RichEditorHandle } from "./RichEditor";
 import { Icon } from "./Icon";
 import { SignatureEditor } from "./SignatureEditor";
 import { fileBadge, formatSize } from "./Attachments";
@@ -128,7 +129,60 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftState, setDraftState] = useState<string | null>(init.draftId ? "Entwurf vom Server geöffnet" : null);
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const bodyRef = useRef<RichEditorHandle>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  // Größe des Fensters (wird gemerkt) und Maximieren
+  const [size, setSize] = useState<{ w: number; h: number }>(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem("composeSize") || "null");
+      if (s && s.w > 300 && s.h > 300) return s;
+    } catch {
+      /* Standardgröße */
+    }
+    return { w: 680, h: 720 };
+  });
+  const [maximized, setMaximized] = useState(() => {
+    try {
+      return localStorage.getItem("composeMax") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleMax = () =>
+    setMaximized((m) => {
+      try {
+        localStorage.setItem("composeMax", m ? "0" : "1");
+      } catch {
+        /* egal */
+      }
+      return !m;
+    });
+  /** Ziehen am Rand oder an der Ecke. Das Fenster ist zentriert, daher zählt die Bewegung doppelt. */
+  const startResize = (dir: "x" | "y" | "xy") => (e: React.PointerEvent) => {
+    if (maximized) return;
+    e.preventDefault();
+    const start = { x: e.clientX, y: e.clientY, w: size.w, h: size.h };
+    let latest = size;
+    const move = (ev: PointerEvent) => {
+      const w = dir === "y" ? start.w : Math.min(window.innerWidth - 32, Math.max(480, start.w + (ev.clientX - start.x) * 2));
+      const h = dir === "x" ? start.h : Math.min(window.innerHeight - 32, Math.max(420, start.h + (ev.clientY - start.y) * 2));
+      latest = { w, h };
+      setSize(latest);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("resizing");
+      try {
+        localStorage.setItem("composeSize", JSON.stringify(latest));
+      } catch {
+        /* egal */
+      }
+    };
+    document.body.classList.add("resizing");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [dropping, setDropping] = useState(false);
   const totalSize = files.reduce((n, f) => n + f.size, 0);
@@ -181,7 +235,7 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
     attachments: files.map((f) => f.path),
   }), [sender, to, cc, bcc, showCc, subject, body, signature, quote, init.inReplyTo, files]);
 
-  const hasContent = body.trim() !== "" || subject.trim() !== "" || (to.trim() !== "" && to !== init.to);
+  const hasContent = htmlToText(body).trim() !== "" || subject.trim() !== "" || (to.trim() !== "" && to !== init.to);
 
   /** Entwurf am Server speichern. Wechselt das Konto, wird die alte Fassung dort entfernt. */
   const saveDraft = useCallback(async () => {
@@ -291,9 +345,22 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
         }
       }}
     >
-      <div className="dialog compose" role="dialog" aria-label="Neue E-Mail">
+      <div
+        ref={dialogRef}
+        className={"dialog compose" + (maximized ? " max" : "")}
+        role="dialog"
+        aria-label="Neue E-Mail"
+        style={maximized ? undefined : { width: `min(${size.w}px, calc(100vw - 32px))`, height: `min(${size.h}px, calc(100vh - 32px))`, maxWidth: "none" }}
+      >
+        {!maximized && (
+          <>
+            <div className="rs rs-x" onPointerDown={startResize("x")} aria-hidden="true" />
+            <div className="rs rs-y" onPointerDown={startResize("y")} aria-hidden="true" />
+            <div className="rs rs-xy" onPointerDown={startResize("xy")} title="Ziehen, um die Größe zu ändern" aria-hidden="true" />
+          </>
+        )}
         {dropping && <div className="drop-hint">Dateien hier loslassen, um sie anzuhängen</div>}
-        <div className="dialog-head">
+        <div className="dialog-head" onDoubleClick={(e) => (e.target as HTMLElement).closest("button") || toggleMax()}>
           <span className="dialog-title">{subject || "Neue E-Mail"}</span>
           <button
             className="ghost-btn plain"
@@ -301,6 +368,9 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
             title="Dateien anhängen (oder einfach ins Fenster ziehen)"
           >
             <Icon name="paperclip" size={15} /> Anhang
+          </button>
+          <button className="icon-btn" onClick={toggleMax} aria-label={maximized ? "Verkleinern" : "Maximieren"} title={maximized ? "Verkleinern" : "Maximieren (oder Doppelklick auf die Titelzeile)"}>
+            <Icon name={maximized ? "restoreSize" : "maximize"} />
           </button>
           <button className="icon-btn" onClick={discard} aria-label="Verwerfen" title="Verwerfen (löscht auch den Entwurf)">
             <Icon name="trash" />
@@ -381,14 +451,12 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
         )}
         {sigNote && <div className="info-bar">{sigNote}</div>}
         <div className="compose-scroll">
-          <label htmlFor="c-body" className="sr-only">Nachricht</label>
-          <textarea
+          <RichEditor
             id="c-body"
             ref={bodyRef}
-            className="compose-body"
             value={body}
-            onChange={(e) => {
-              setBody(e.target.value);
+            onChange={(html) => {
+              setBody(html);
               touch();
             }}
             placeholder="Nachricht schreiben …"

@@ -183,7 +183,7 @@ button.side-item:hover, .side-item.account:hover, .side-item.folder:hover { back
 .suggest-mail, .suggest-tag { font-size: 12px; color: var(--muted); }
 .info-bar { padding: 8px 16px; font-size: 12px; color: #1b4fa8; background: var(--accent-soft); border-bottom: 1px solid #dce6f8; }
 .error-bar { padding: 9px 16px; font-size: 12px; color: #7a1f16; background: #fbecea; border-bottom: 1px solid #f1cdc8; white-space: pre-wrap; }
-.compose { height: min(720px, calc(100vh - 32px)); }
+.compose { height: min(720px, calc(100vh - 32px)); max-height: calc(100vh - 32px); }
 .compose-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
 .compose-body { min-height: 220px; flex: 1; border: 0; resize: none; padding: 14px 16px; font-size: 14px; line-height: 1.6; outline: none; }
 .sig-block, .quote-block { padding: 4px 16px 14px; }
@@ -324,3 +324,24 @@ body.resizing iframe { pointer-events: none; }
 .compose-att:hover { border-color: #c9d0dc; background: #eef0f4; }
 
 .side-item.account .chev:disabled { opacity: 1; cursor: default; }
+
+/* ---------- Text-Editor beim Verfassen ---------- */
+.rich { flex: 1; display: flex; flex-direction: column; min-height: 220px; }
+.rich-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 4px 12px; background: #fff; border-bottom: 1px solid var(--line-soft); }
+.tb.on { background: var(--accent-soft); color: var(--accent); }
+.tb-sep { width: 1px; height: 18px; background: var(--line); margin: 0 4px; }
+.rich-area { flex: 1; padding: 14px 16px; font-size: 14px; line-height: 1.6; outline: none; color: var(--text); overflow-wrap: anywhere; }
+.rich-area:empty::before { content: attr(data-placeholder); color: var(--muted); }
+.rich-area p { margin: 0 0 8px; }
+.rich-area ul, .rich-area ol { margin: 4px 0 8px; padding-left: 24px; }
+.rich-area a { color: var(--accent); }
+.rich-area blockquote { margin: 0 0 8px 4px; padding-left: 12px; border-left: 2px solid #d0d0d6; color: var(--text-2); }
+
+/* ---------- Verfassen-Fenster: Größe ändern, maximieren ---------- */
+.dialog.compose { max-height: none; }
+.dialog.compose.max { position: fixed; inset: 12px; width: auto; height: auto; max-width: none; }
+.rs { position: absolute; z-index: 6; }
+.rs-x { top: 0; right: -4px; width: 8px; bottom: 12px; cursor: ew-resize; }
+.rs-y { left: 0; right: 12px; bottom: -4px; height: 8px; cursor: ns-resize; }
+.rs-xy { right: -2px; bottom: -2px; width: 16px; height: 16px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 50%, #c4c4cc 50%, #c4c4cc 60%, transparent 60%, transparent 72%, #c4c4cc 72%, #c4c4cc 82%, transparent 82%); }

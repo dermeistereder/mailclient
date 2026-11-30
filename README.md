@@ -11,7 +11,7 @@ https://github.com/dermeistereder/mailclient/releases/latest
 Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
 Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
 
-## Was er kann (Version 0.5)
+## Was er kann (Version 0.6)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
@@ -19,6 +19,8 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Ordner:** Ordner und Unterordner pro Konto anlegen, Mails per Ziehen oder über „Verschieben nach …“ ablegen. Das passiert am Server, damit die Ordner auch im Webmail und am Handy gleich sind.
 - **Entwürfe am Server:** werden beim Schreiben automatisch im Entwürfe-Ordner des Kontos gespeichert und lassen sich auf anderen Geräten weiterschreiben (und umgekehrt). Nach dem Senden wird der Entwurf entfernt.
 - **Identitäten:** weitere Absenderadressen pro Konto (z. B. office@ neben der persönlichen Adresse), jede mit eigenem Absendernamen und eigener Signatur. Beim Antworten wird automatisch die Adresse gewählt, an die die Mail ging.
+- **Formatierung beim Schreiben:** Fett (Strg+B), Kursiv (Strg+I), Unterstrichen (Strg+U), Listen und Links (Strg+K). Eingefügtes aus Word oder Webseiten wird auf einfache Formatierung reduziert.
+- **Verfassen-Fenster:** an Rand und Ecke in der Größe veränderbar, maximierbar (auch per Doppelklick auf die Titelzeile), die Größe wird gemerkt.
 - **Signaturen mit Bildern und HTML:** Editor mit fett, kursiv, Link und Bild, umschaltbar auf HTML-Code. Mails werden als HTML mit zusätzlicher Textfassung verschickt, Bilder als eingebettete Anhänge.
 - **Verfassen:** An, Cc und Bcc mit Vorschlägen aus den Kontakten. Wechselt man den Absender, wird nur die Signatur getauscht, Text und Empfänger bleiben.
 - **Google:** Anmeldung über das Google-Fenster (auch Google Workspace). Google Kontakte werden abgeglichen, Absender lassen sich mit einem Klick dort speichern.

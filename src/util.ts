@@ -47,8 +47,8 @@ export const ROLE_NAMES: Record<string, string> = {
 export const ACCOUNT_COLORS = ["#1F5FCC", "#D9822B", "#2E8B57", "#8E44AD", "#B03A2E", "#138D90", "#6B7280", "#B8860B"];
 
 /** Baut die Textfassung, die zusätzlich zum HTML verschickt wird. */
-export function composeBody(text: string, signatureHtmlStr: string, quote: string): string {
-  let out = text.replace(/\s+$/, "");
+export function composeBody(bodyHtml: string, signatureHtmlStr: string, quote: string): string {
+  let out = htmlToText(bodyHtml).replace(/\s+$/, "");
   const sig = signatureHtmlStr.trim() ? htmlToText(signatureHtmlStr) : "";
   if (sig) out += "\n\n-- \n" + sig;
   if (quote.trim()) out += "\n\n" + quote;
@@ -86,7 +86,8 @@ export function htmlToText(html: string): string {
   const doc = new DOMParser().parseFromString(
     html
       .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "</$1>\n")
+      .replace(/<li[^>]*>/gi, "• ")
+      .replace(/<\/(p|div|h[1-6]|li|tr|ul|ol)>/gi, "</$1>\n")
       .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) =>
         label.replace(/<[^>]+>/g, "").trim() === href ? href : `${label} (${href})`,
       ),
@@ -96,8 +97,8 @@ export function htmlToText(html: string): string {
 }
 
 /** Baut die HTML-Fassung der Mail. Die Klassen erlauben es, einen Entwurf später wieder zu zerlegen. */
-export function composeHtml(text: string, signature: string, quote: string): string {
-  let html = `<div class="mail-body">${textToHtml(text.replace(/\s+$/, ""))}</div>`;
+export function composeHtml(bodyHtml: string, signature: string, quote: string): string {
+  let html = `<div class="mail-body">${bodyHtml}</div>`;
   if (signature.trim()) html += `<br><div class="mail-signature">${signature}</div>`;
   if (quote.trim()) {
     html += `<br><blockquote class="mail-quote" style="margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc;color:#555">${textToHtml(quote)}</blockquote>`;
@@ -118,13 +119,13 @@ export function parseDraft(html: string | null, fallbackText: string): { body: s
     const body = doc.querySelector(".mail-body");
     if (body) {
       return {
-        body: textOf(body),
+        body: body.innerHTML,
         signature: doc.querySelector(".mail-signature")?.innerHTML ?? "",
         quote: textOf(doc.querySelector(".mail-quote")),
       };
     }
   }
-  return { body: fallbackText, signature: "", quote: "" };
+  return { body: textToHtml(fallbackText), signature: "", quote: "" };
 }
 
 export function newMessageId(email: string): string {
