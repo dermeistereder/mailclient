@@ -14,11 +14,20 @@ interface Props {
 type Server = Pick<Account, "imapHost" | "imapPort" | "imapSecurity" | "smtpHost" | "smtpPort" | "smtpSecurity">;
 
 /** Bekannte Anbieter. Für alle anderen wird imap./smtp. + Domain vorgeschlagen. */
-const PRESETS: { domains: string[]; server: Server; hint?: string }[] = [
+interface Link {
+  label: string;
+  url: string;
+}
+
+const PRESETS: { domains: string[]; server: Server; hint?: string; links?: Link[] }[] = [
   {
     domains: ["gmail.com", "googlemail.com"],
     server: { imapHost: "imap.gmail.com", imapPort: 993, imapSecurity: "ssl", smtpHost: "smtp.gmail.com", smtpPort: 465, smtpSecurity: "ssl" },
-    hint: "Für Gmail brauchst du ein App-Passwort: Google-Konto → Sicherheit → Bestätigung in zwei Schritten → App-Passwörter. Das normale Passwort funktioniert hier nicht.",
+    hint: "Für Gmail brauchst du ein App-Passwort, dein normales Google-Passwort funktioniert hier nicht. Dafür muss die Bestätigung in zwei Schritten aktiv sein. Erstelle dann ein App-Passwort (16 Buchstaben) und füge es oben bei „Passwort“ ein. Pro Gmail-Konto brauchst du ein eigenes.",
+    links: [
+      { label: "1. Bestätigung in zwei Schritten prüfen", url: "https://myaccount.google.com/signinoptions/twosv" },
+      { label: "2. App-Passwort erstellen", url: "https://myaccount.google.com/apppasswords" },
+    ],
   },
   {
     domains: ["gmx.at", "gmx.net", "gmx.de", "gmx.ch"],
@@ -36,7 +45,7 @@ const PRESETS: { domains: string[]; server: Server; hint?: string }[] = [
   },
 ];
 
-function presetFor(email: string): { server: Server; hint?: string } {
+function presetFor(email: string): { server: Server; hint?: string; links?: Link[] } {
   const domain = email.split("@")[1]?.toLowerCase().trim() ?? "";
   const p = PRESETS.find((x) => x.domains.includes(domain));
   if (p) return p;
@@ -80,7 +89,7 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
   const [showServer, setShowServer] = useState(!isNew);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const hint = presetFor(a.email).hint;
+  const { hint, links } = presetFor(a.email);
 
   const set = <K extends keyof Account>(k: K, v: Account[K]) => setA((x) => ({ ...x, [k]: v }));
   const setServer = <K extends keyof Server>(k: K, v: Account[K]) => {
@@ -180,7 +189,27 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
             <textarea id="a-sig" rows={5} value={a.signature} placeholder={"Mit freundlichen Grüßen\n\nDein Name"} onChange={(e) => set("signature", e.target.value)} />
           </div>
 
-          {hint && isNew && <p className="hint">{hint}</p>}
+          {hint && isNew && (
+            <div className="hint">
+              <p>{hint}</p>
+              {links && (
+                <div className="hint-links">
+                  {links.map((l) => (
+                    <a
+                      key={l.url}
+                      href={l.url}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        api.openUrl(l.url);
+                      }}
+                    >
+                      {l.label}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <button type="button" className="link-btn" onClick={() => setShowServer((s) => !s)} aria-expanded={showServer}>
             {showServer ? "Servereinstellungen ausblenden" : "Servereinstellungen anzeigen"}

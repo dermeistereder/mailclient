@@ -203,7 +203,10 @@ button.side-item:hover, .side-item.account:hover, .side-item.folder:hover { back
 .swatches { display: flex; gap: 8px; flex-wrap: wrap; }
 .swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px #d0d0d6; }
 .swatch.on { box-shadow: 0 0 0 2px var(--text); }
-.hint { margin: 0; padding: 10px 12px; background: var(--accent-soft); border-radius: 8px; color: #1b4fa8; font-size: 12px; line-height: 1.5; }
+.hint { width: 100%; margin: 0; padding: 10px 12px; background: var(--accent-soft); border-radius: 8px; color: #1b4fa8; font-size: 12px; line-height: 1.5; }
+.hint p { margin: 0; }
+.hint-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; }
+.hint-links a { color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .danger-link { border: 0; background: transparent; color: var(--danger); padding: 4px 0; font-weight: 500; }
 
 .toast {
