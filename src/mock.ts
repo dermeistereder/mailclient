@@ -30,6 +30,7 @@ const accounts: Account[] = [
   sort: i,
   lastError: null,
   authType: i === 1 ? "oauth" : "password",
+  notify: i !== 6,
 }));
 accounts[0].signature =
   '<p style="margin:0">Mit freundlichen Grüßen</p><p style="margin:8px 0 0"><b>Dein Name</b><br>Deine Firma · Musterstraße 1 · 1010 Wien<br><a href="https://example.at">www.example.at</a></p>';
@@ -247,6 +248,10 @@ export const mockApi: Api = {
     return true;
   },
   isSyncing: async () => false,
+  onOpenMessage: async () => () => {},
+  setUnreadBadge: async (n) => {
+    document.title = n > 0 ? `MeisterMail (${n})` : "MeisterMail";
+  },
   onEvent: async (name, cb) => {
     (listeners[name] ||= []).push(cb);
     return () => {

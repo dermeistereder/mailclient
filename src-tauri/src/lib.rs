@@ -1,7 +1,9 @@
 mod db;
 mod google;
 mod imap_sync;
+mod live;
 mod mail;
+mod notify;
 mod secrets;
 mod smtp;
 mod utf7;
@@ -16,6 +18,7 @@ use tauri_plugin_opener::OpenerExt;
 struct AppState {
     db: Db,
     syncing: Arc<AtomicBool>,
+    live: live::Live,
 }
 
 type R<T> = Result<T, String>;
@@ -36,12 +39,14 @@ fn list_accounts(state: State<AppState>) -> R<Vec<Account>> {
 
 #[tauri::command]
 async fn save_account(
+    app: AppHandle,
     state: State<'_, AppState>,
     account: Account,
     password: Option<String>,
     identities: Vec<Identity>,
 ) -> R<i64> {
     let db = state.db.clone();
+    let live = state.live.clone();
     blocking(move || {
         let pw = password.filter(|p| !p.is_empty());
         // Zugangsdaten prüfen, bevor gespeichert wird.
@@ -64,6 +69,7 @@ async fn save_account(
                 secrets::set_password(id, &p)?;
             }
         }
+        live.ensure_running(&app, &db);
         Ok(id)
     })
     .await
@@ -79,6 +85,7 @@ fn google_available() -> bool {
 #[tauri::command]
 async fn google_sign_in(app: AppHandle, state: State<'_, AppState>, account_id: Option<i64>) -> R<i64> {
     let db = state.db.clone();
+    let live = state.live.clone();
     blocking(move || {
         let s = google::sign_in(|url| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))?;
         let conn = db.conn()?;
@@ -102,6 +109,7 @@ async fn google_sign_in(app: AppHandle, state: State<'_, AppState>, account_id: 
             sort: 0,
             last_error: None,
             auth_type: "oauth".into(),
+            notify: true,
         });
         acc.email = s.email.clone();
         acc.username = s.email.clone();
@@ -121,6 +129,7 @@ async fn google_sign_in(app: AppHandle, state: State<'_, AppState>, account_id: 
         let id = db::save_account(&conn, &acc)?;
         secrets::set_password(id, &s.refresh_token)?;
         google::forget(id);
+        live.ensure_running(&app, &db);
         Ok(id)
     })
     .await
@@ -371,10 +380,11 @@ fn sync_now(app: AppHandle, state: State<AppState>) -> R<bool> {
                 let db = db.clone();
                 let app = app.clone();
                 std::thread::spawn(move || {
-                    let notify = || {
+                    let progress = || {
                         let _ = app.emit("mail-changed", ());
                     };
-                    let mut res = imap_sync::sync_account(&db, a.id, &notify);
+                    let (new_ids, mut res) = imap_sync::sync_account(&db, a.id, &progress);
+                    notify::new_mail(&app, &db, &new_ids);
                     if a.auth_type == "oauth" {
                         if let Err(e) = sync_google_contacts(&db, &a) {
                             res = Err(match res {
@@ -409,7 +419,9 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
             let db = Db::open(&dir.join("mail.sqlite3")).map_err(|e| e.to_string())?;
-            app.manage(AppState { db, syncing: Arc::new(AtomicBool::new(false)) });
+            let live = live::Live::default();
+            live.ensure_running(app.handle(), &db);
+            app.manage(AppState { db, syncing: Arc::new(AtomicBool::new(false)), live });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

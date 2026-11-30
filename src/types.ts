@@ -15,6 +15,8 @@ export interface Account {
   sort: number;
   lastError: string | null;
   authType: "password" | "oauth";
+  /** Windows-Benachrichtigung bei neuen Mails */
+  notify: boolean;
 }
 
 /** Zusätzliche Absenderadresse eines Kontos, z. B. office@ neben stephan@ */

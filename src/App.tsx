@@ -40,6 +40,8 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useStoredWidth("sidebarWidth", 250, 180, 420);
   const [listWidth, setListWidth] = useStoredWidth("listWidth", 370, 260, 900);
   const listLimit = useRef(PAGE);
+  /** Mail, die gleich ausgewählt werden soll, sobald die Liste ihres Ordners geladen ist */
+  const pendingSelect = useRef<number | null>(null);
 
   const searching = query.trim().length > 0;
 
@@ -97,6 +99,34 @@ export default function App() {
     return () => window.clearInterval(t);
   }, [loadMeta, sync]);
 
+  // Zahl der ungelesenen Mails am Symbol in der Taskleiste
+  const totalUnread = useMemo(() => folders.filter((f) => f.role === "inbox").reduce((n, f) => n + f.unread, 0), [folders]);
+  useEffect(() => {
+    api.setUnreadBadge(totalUnread).catch(() => {});
+  }, [totalUnread]);
+
+  // Klick auf eine Windows-Benachrichtigung: die Mail in ihrem Ordner öffnen
+  useEffect(() => {
+    const off = api.onOpenMessage(async (id) => {
+      try {
+        const m = await api.getMessage(id, false);
+        setQuery("");
+        listLimit.current = PAGE;
+        pendingSelect.current = id;
+        window.setTimeout(() => {
+          if (pendingSelect.current === id) pendingSelect.current = null;
+        }, 3000);
+        setScope({ kind: "folder", folderId: m.folderId });
+        setSelectedId(id);
+      } catch {
+        /* Mail inzwischen weg */
+      }
+    });
+    return () => {
+      off.then((f) => f());
+    };
+  }, []);
+
   // Live-Aktualisierung während des Abgleichs
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
@@ -128,6 +158,14 @@ export default function App() {
 
   // Auswahl: wenn die gewählte Mail nicht mehr in der Liste ist, die erste nehmen
   useEffect(() => {
+    if (pendingSelect.current !== null) {
+      const id = pendingSelect.current;
+      if (messages.some((m) => m.id === id)) {
+        pendingSelect.current = null;
+        if (selectedId !== id) setSelectedId(id);
+      }
+      return;
+    }
     if (messages.length === 0) {
       setSelectedId(null);
     } else if (selectedId === null || !messages.some((m) => m.id === selectedId)) {

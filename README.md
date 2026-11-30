@@ -11,7 +11,7 @@ https://github.com/dermeistereder/mailclient/releases/latest
 Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
 Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
 
-## Was er kann (Version 0.2)
+## Was er kann (Version 0.3)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
@@ -24,7 +24,10 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Google:** Anmeldung über das Google-Fenster (auch Google Workspace). Google Kontakte werden abgeglichen, Absender lassen sich mit einem Klick dort speichern.
 - **Spaltenbreiten** per Maus verstellbar (Doppelklick setzt zurück). Die App merkt sie sich.
 - **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt. Passwörter liegen in der Windows-Anmeldeinformationsverwaltung.
-- Abgleich beim Start, alle 5 Minuten und auf Knopfdruck.
+- **Neue Mails sofort:** MeisterMail hält zu jedem Posteingang eine Verbindung offen, der Server meldet neue Mails innerhalb von Sekunden. Zusätzlich Abgleich aller Ordner beim Start, alle 5 Minuten und auf Knopfdruck.
+- **Windows-Benachrichtigungen** bei neuen Mails mit Absender und Betreff, ein Klick öffnet die Mail. Pro Konto abschaltbar.
+- **Zahl der ungelesenen Mails** als rotes Abzeichen am Symbol in der Taskleiste.
+- **Links in Mails:** Website-Links öffnen den Browser, E-Mail-Adressen ein neues Mailfenster in MeisterMail, Telefonnummern das Telefon-Programm.
 
 ### Tastenkürzel
 
@@ -70,4 +73,3 @@ Datenschutzerklärung: [PRIVACY.md](PRIVACY.md)
 ## Geplant
 
 - Anhänge ansehen, speichern und mitschicken
-- Sofortige Benachrichtigung bei neuen Mails (IMAP IDLE)

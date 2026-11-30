@@ -275,3 +275,6 @@ body.resizing iframe { pointer-events: none; }
 .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin-top: 6px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .oauth-row { display: flex; align-items: center; gap: 12px; }
+
+.form-grid .check { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.form-grid .check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }

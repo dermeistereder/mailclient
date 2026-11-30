@@ -88,6 +88,7 @@ export function AccountDialog({ account, identities: initialIdentities, googleAv
       sort: 0,
       lastError: null,
       authType: "password",
+      notify: true,
     },
   );
   const [identities, setIdentities] = useState<Identity[]>(initialIdentities);
@@ -239,6 +240,12 @@ export function AccountDialog({ account, identities: initialIdentities, googleAv
                 />
               ))}
             </div>
+
+            <span className="label">Benachrichtigungen</span>
+            <label className="check">
+              <input type="checkbox" checked={a.notify} onChange={(e) => set("notify", e.target.checked)} />
+              Bei neuen Mails eine Windows-Benachrichtigung zeigen
+            </label>
 
             <label htmlFor="a-sig" className="top">Signatur</label>
             <SignatureEditor id="a-sig" value={a.signature} onChange={(html) => set("signature", html)} placeholder="Mit freundlichen Grüßen …" />

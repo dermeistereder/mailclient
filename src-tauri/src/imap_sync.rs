@@ -151,8 +151,9 @@ fn uid_set(uids: &[u32]) -> String {
     uids.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn store_fetch(db: &Db, acc: &Account, folder_id: i64, fetches: &imap::types::ZeroCopy<Vec<imap::types::Fetch>>, full: bool) -> Result<(), String> {
+fn store_fetch(db: &Db, acc: &Account, folder_id: i64, fetches: &imap::types::ZeroCopy<Vec<imap::types::Fetch>>, full: bool) -> Result<Vec<i64>, String> {
     let conn = db.conn()?;
+    let mut new_ids = Vec::new();
     conn.execute_batch("BEGIN").map_err(e)?;
     for f in fetches.iter() {
         let Some(uid) = f.uid else { continue };
@@ -161,7 +162,9 @@ fn store_fetch(db: &Db, acc: &Account, folder_id: i64, fetches: &imap::types::Ze
         let (seen, flagged) = flags_of(f);
         let date = f.internal_date().map(|d| d.timestamp()).unwrap_or(0);
         let p = mail::parse(raw, uid, date, seen, flagged, full);
-        db::insert_message(&conn, acc.id, folder_id, &p.msg)?;
+        if let Some(id) = db::insert_message(&conn, acc.id, folder_id, &p.msg)? {
+            new_ids.push(id);
+        }
         for a in p.from.iter() {
             db::remember_contact(&conn, &a.email, &a.name, false, p.msg.date)?;
         }
@@ -172,10 +175,15 @@ fn store_fetch(db: &Db, acc: &Account, folder_id: i64, fetches: &imap::types::Ze
             }
         }
     }
-    conn.execute_batch("COMMIT").map_err(e)
+    conn.execute_batch("COMMIT").map_err(e)?;
+    Ok(new_ids)
 }
 
-pub fn sync_folder(db: &Db, acc: &Account, s: &mut Session, f: &db::FolderSync) -> Result<(), String> {
+/// Gleicht einen Ordner ab. Liefert die IDs neu hinzugekommener Mails im Posteingang
+/// (nicht beim allerersten Abgleich, damit nicht hunderte Hinweise auf einmal kommen).
+pub fn sync_folder(db: &Db, acc: &Account, s: &mut Session, f: &db::FolderSync) -> Result<Vec<i64>, String> {
+    let first_sync = f.last_uid == 0;
+    let mut new_ids = Vec::new();
     let mb = s.select(&f.path).map_err(e)?;
     let conn = db.conn()?;
     let mut last_uid = f.last_uid;
@@ -216,13 +224,13 @@ pub fn sync_folder(db: &Db, acc: &Account, s: &mut Session, f: &db::FolderSync) 
             let fx = s
                 .uid_fetch(uid_set(&small), "(UID FLAGS INTERNALDATE BODY.PEEK[])")
                 .map_err(e)?;
-            store_fetch(db, acc, f.id, &fx, true)?;
+            new_ids.extend(store_fetch(db, acc, f.id, &fx, true)?);
         }
         if !big.is_empty() {
             let fx = s
                 .uid_fetch(uid_set(&big), "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER])")
                 .map_err(e)?;
-            store_fetch(db, acc, f.id, &fx, false)?;
+            new_ids.extend(store_fetch(db, acc, f.id, &fx, false)?);
         }
     }
     if let Some(max) = new_uids.iter().max() {
@@ -254,10 +262,20 @@ pub fn sync_folder(db: &Db, acc: &Account, s: &mut Session, f: &db::FolderSync) 
     } else if mb.exists == 0 && !known.is_empty() {
         db::clear_folder_messages(&conn, f.id)?;
     }
-    Ok(())
+    if first_sync || f.role.as_deref() != Some("inbox") {
+        new_ids.clear();
+    }
+    Ok(new_ids)
 }
 
-pub fn sync_account(db: &Db, account_id: i64, on_progress: &dyn Fn()) -> Result<(), String> {
+/// Gleicht alle Ordner eines Kontos ab. Liefert neue Posteingangs-Mails und ggf. Fehler.
+pub fn sync_account(db: &Db, account_id: i64, on_progress: &dyn Fn()) -> (Vec<i64>, Result<(), String>) {
+    let mut new_ids = Vec::new();
+    let res = sync_account_inner(db, account_id, on_progress, &mut new_ids);
+    (new_ids, res)
+}
+
+fn sync_account_inner(db: &Db, account_id: i64, on_progress: &dyn Fn(), new_ids: &mut Vec<i64>) -> Result<(), String> {
     let (acc, mut s) = open(db, account_id)?;
     sync_folders(db, &acc, &mut s)?;
     let conn = db.conn()?;
@@ -274,8 +292,9 @@ pub fn sync_account(db: &Db, account_id: i64, on_progress: &dyn Fn()) -> Result<
     folders.sort_by_key(|f| rank(&f.role));
     let mut errors = Vec::new();
     for f in folders.iter() {
-        if let Err(err) = sync_folder(db, &acc, &mut s, f) {
-            errors.push(format!("{}: {err}", utf7::decode(&f.path)));
+        match sync_folder(db, &acc, &mut s, f) {
+            Ok(ids) => new_ids.extend(ids),
+            Err(err) => errors.push(format!("{}: {err}", utf7::decode(&f.path))),
         }
         on_progress();
     }
@@ -406,6 +425,30 @@ pub fn save_draft(db: &Db, account_id: i64, raw: &[u8], message_id: &str) -> Res
     sync_folder(db, &acc, &mut s, &folder)?;
     let _ = s.logout();
     Ok(())
+}
+
+pub fn inbox_folder(db: &Db, account_id: i64) -> Result<db::FolderSync, String> {
+    let conn = db.conn()?;
+    db::folder_sync_state(&conn, account_id)?
+        .into_iter()
+        .find(|f| f.role.as_deref() == Some("inbox"))
+        .ok_or_else(|| "Kein Posteingang gefunden".to_string())
+}
+
+/// Wartet am Server auf neue Mails im Posteingang (IMAP IDLE) und gleicht dann sofort ab.
+/// Kehrt nach jeder Änderung mit den neuen Mails zurück; `None`, wenn das Konto gelöscht wurde.
+pub fn idle_once(db: &Db, account_id: i64, s: &mut Session) -> Result<Vec<i64>, String> {
+    let conn = db.conn()?;
+    let acc = db::get_account(&conn, account_id)?;
+    drop(conn);
+    let inbox = inbox_folder(db, account_id)?;
+    // Erst abgleichen (falls seit dem letzten Mal etwas kam), dann warten.
+    let mut ids = sync_folder(db, &acc, s, &inbox)?;
+    s.select(&inbox.path).map_err(e)?;
+    s.idle().map_err(e)?.wait_keepalive().map_err(e)?;
+    let inbox = inbox_folder(db, account_id)?;
+    ids.extend(sync_folder(db, &acc, s, &inbox)?);
+    Ok(ids)
 }
 
 /// Entfernt einen Entwurf ganz (nach dem Senden oder beim Wechsel auf ein anderes Konto).

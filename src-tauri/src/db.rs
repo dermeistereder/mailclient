@@ -130,6 +130,7 @@ fn migrate(conn: &Connection) -> DbResult<()> {
     .map_err(e)?;
     // Spalten, die nach Version 0.1 dazugekommen sind
     add_column(conn, "accounts", "auth_type", "TEXT NOT NULL DEFAULT 'password'")?;
+    add_column(conn, "accounts", "notify", "INTEGER NOT NULL DEFAULT 1")?;
     // hidden: 0 = sichtbar, 1 = im App-Papierkorb, 2 = aus der App entfernt (bleibt am Server)
     add_column(conn, "messages", "hidden", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "messages", "bcc_text", "TEXT NOT NULL DEFAULT ''")?;
@@ -171,6 +172,13 @@ pub struct Account {
     /// "password" oder "oauth" (Anmeldung über Google)
     #[serde(default = "default_auth")]
     pub auth_type: String,
+    /// Windows-Benachrichtigung bei neuen Mails
+    #[serde(default = "default_true")]
+    pub notify: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_auth() -> String {
@@ -195,6 +203,7 @@ fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
         sort: r.get("sort")?,
         last_error: r.get("last_error")?,
         auth_type: r.get("auth_type")?,
+        notify: r.get::<_, i64>("notify")? != 0,
     })
 }
 
@@ -215,11 +224,11 @@ pub fn save_account(conn: &Connection, a: &Account) -> DbResult<i64> {
     if a.id > 0 {
         conn.execute(
             "UPDATE accounts SET name=?1, email=?2, display_name=?3, color=?4, imap_host=?5, imap_port=?6,
-             imap_security=?7, smtp_host=?8, smtp_port=?9, smtp_security=?10, username=?11, signature=?12, auth_type=?14
+             imap_security=?7, smtp_host=?8, smtp_port=?9, smtp_security=?10, username=?11, signature=?12, auth_type=?14, notify=?15
              WHERE id=?13",
             params![
                 a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
-                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, a.id, a.auth_type
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, a.id, a.auth_type, a.notify as i64
             ],
         )
         .map_err(e)?;
@@ -230,11 +239,11 @@ pub fn save_account(conn: &Connection, a: &Account) -> DbResult<i64> {
             .map_err(e)?;
         conn.execute(
             "INSERT INTO accounts (name, email, display_name, color, imap_host, imap_port, imap_security,
-             smtp_host, smtp_port, smtp_security, username, signature, sort, auth_type)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+             smtp_host, smtp_port, smtp_security, username, signature, sort, auth_type, notify)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
-                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, sort, a.auth_type
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, sort, a.auth_type, a.notify as i64
             ],
         )
         .map_err(e)?;
@@ -415,8 +424,9 @@ pub struct NewMessage {
     pub body_loaded: bool,
 }
 
-pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<()> {
-    conn.execute(
+/// Gibt die ID zurück, wenn die Mail neu ist (None, wenn sie schon bekannt war).
+pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<Option<i64>> {
+    let n = conn.execute(
         "INSERT OR IGNORE INTO messages (account_id, folder_id, uid, message_id, subject, from_name, from_addr,
             to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
@@ -427,7 +437,41 @@ pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &Ne
         ],
     )
     .map_err(e)?;
-    Ok(())
+    Ok(if n > 0 { Some(conn.last_insert_rowid()) } else { None })
+}
+
+/// Für Benachrichtigungen: neue, ungelesene Mails aus Konten mit eingeschalteten Hinweisen.
+pub fn notifiable(conn: &Connection, ids: &[i64]) -> DbResult<Vec<(MessageSummary, String)>> {
+    let mut out = Vec::new();
+    for id in ids {
+        let row = conn
+            .query_row(
+                &format!(
+                    "SELECT {SUMMARY_COLS}, a.name FROM messages m JOIN accounts a ON a.id = m.account_id
+                     WHERE m.id = ?1 AND m.seen = 0 AND m.hidden = 0 AND a.notify = 1"
+                ),
+                [id],
+                |r| Ok((summary_from_row(r)?, r.get::<_, String>(11)?)),
+            )
+            .optional()
+            .map_err(e)?;
+        if let Some(r) = row {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// Ungelesene Mails in allen Posteingängen.
+#[cfg(test)]
+pub fn unread_inbox_total(conn: &Connection) -> DbResult<i64> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM messages m JOIN folders f ON f.id = m.folder_id
+         WHERE f.role = 'inbox' AND m.seen = 0 AND m.hidden = 0",
+        [],
+        |r| r.get(0),
+    )
+    .map_err(e)
 }
 
 pub fn update_body(conn: &Connection, id: i64, m: &NewMessage) -> DbResult<()> {
@@ -785,7 +829,7 @@ mod tests {
             id: 0, name: name.into(), email: format!("{name}@x.at"), display_name: String::new(),
             color: "#000".into(), imap_host: "h".into(), imap_port: 993, imap_security: "ssl".into(),
             smtp_host: "h".into(), smtp_port: 465, smtp_security: "ssl".into(), username: "u".into(),
-            signature: String::new(), sort: 0, last_error: None, auth_type: "password".into(),
+            signature: String::new(), sort: 0, last_error: None, auth_type: "password".into(), notify: true,
         };
         let a1 = save_account(&conn, &acc("a")).unwrap();
         let a2 = save_account(&conn, &acc("b")).unwrap();
@@ -840,6 +884,22 @@ mod tests {
         assert!(list_messages(&conn, &Scope::Deleted, 50, 0).unwrap().is_empty());
         // Die Zeile bleibt, damit der Abgleich die Mail nicht neu lädt.
         assert_eq!(get_message(&conn, id).unwrap().hidden, 2);
+    }
+
+    #[test]
+    fn new_mail_is_reported_once_for_notifications() {
+        let (conn, a1, f1, _) = test_db();
+        let m = NewMessage {
+            uid: 99, message_id: None, subject: "Neu".into(), from_name: "X".into(), from_addr: "x@y.at".into(),
+            to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: 5, seen: false, flagged: false,
+            preview: String::new(), body_text: String::new(), body_html: None, has_attachments: false, body_loaded: true,
+        };
+        let id = insert_message(&conn, a1, f1, &m).unwrap().expect("neu");
+        assert!(insert_message(&conn, a1, f1, &m).unwrap().is_none());
+        assert_eq!(notifiable(&conn, &[id]).unwrap().len(), 1);
+        conn.execute("UPDATE accounts SET notify = 0 WHERE id = ?1", [a1]).unwrap();
+        assert!(notifiable(&conn, &[id]).unwrap().is_empty());
+        assert_eq!(unread_inbox_total(&conn).unwrap(), 3);
     }
 
     #[test]

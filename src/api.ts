@@ -43,6 +43,38 @@ const realApi = {
     const { listen } = await import("@tauri-apps/api/event");
     return listen(name, () => cb());
   },
+  /** Klick auf eine Windows-Benachrichtigung: diese Mail öffnen */
+  onOpenMessage: async (cb: (id: number) => void) => {
+    const { listen } = await import("@tauri-apps/api/event");
+    return listen<number>("open-message", (e) => cb(e.payload));
+  },
+  /** Zahl der ungelesenen Mails als rotes Abzeichen am Symbol in der Taskleiste */
+  setUnreadBadge: async (count: number) => {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    const win = getCurrentWindow();
+    if (count <= 0) {
+      await win.setOverlayIcon(undefined);
+      return;
+    }
+    const { Image } = await import("@tauri-apps/api/image");
+    const size = 32;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#D93025";
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    ctx.fill();
+    const label = count > 99 ? "99+" : String(count);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `bold ${label.length >= 3 ? 13 : label.length === 2 ? 17 : 20}px Segoe UI, Arial, sans-serif`;
+    ctx.fillText(label, size / 2, size / 2 + 1);
+    const rgba = ctx.getImageData(0, 0, size, size).data;
+    await win.setOverlayIcon(await Image.new(new Uint8Array(rgba), size, size));
+  },
   openUrl: async (url: string) => {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);
