@@ -223,6 +223,16 @@ export default function App() {
     setCompose({ senderKey: senderKeyFor(id), to: "", cc: "", subject: "", quote: "", inReplyTo: null });
   };
 
+  const mailTo = useCallback(
+    (to: string) => {
+      const id = detail?.accountId ?? accounts[0]?.id;
+      if (id === undefined) return;
+      setCompose({ senderKey: senderKeyFor(id, detail ? `${detail.toText} ${detail.ccText}` : ""), to: to + ", ", cc: "", subject: "", quote: "", inReplyTo: null });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [detail, accounts, senders],
+  );
+
   const continueDraft = () => {
     if (!detail) return;
     const list = (s: string) => {
@@ -480,6 +490,7 @@ export default function App() {
           onFlash={flash}
           onRestore={() => detail && restore([detail.id])}
           onContinueDraft={continueDraft}
+          onMailto={mailTo}
         />
       </div>
 

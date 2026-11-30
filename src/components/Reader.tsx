@@ -18,6 +18,7 @@ interface Props {
   onFlash: (msg: string) => void;
   onRestore: () => void;
   onContinueDraft: () => void;
+  onMailto: (to: string) => void;
 }
 
 const FRAME_CSS = `
@@ -29,7 +30,7 @@ const FRAME_CSS = `
 `;
 
 function linkify(text: string) {
-  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+)/g);
+  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+|mailto:[^\s<>"')\]]+)/g);
   return parts.map((part, i) =>
     i % 2 === 1 ? (
       <a key={i} href={part} data-ext="1">
@@ -41,7 +42,16 @@ function linkify(text: string) {
   );
 }
 
-function HtmlBody({ html }: { html: string }) {
+/** mailto-Links öffnen ein neues Mailfenster in MeisterMail, alles andere den Browser bzw. das Telefon-Programm. */
+function openLink(href: string, onMailto: (to: string) => void) {
+  if (/^mailto:/i.test(href)) {
+    onMailto(decodeURIComponent(href.slice(7).split("?")[0]));
+  } else if (/^(https?:|tel:)/i.test(href)) {
+    api.openUrl(href).catch(() => {});
+  }
+}
+
+function HtmlBody({ html, onMailto }: { html: string; onMailto: (to: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(200);
 
@@ -50,8 +60,9 @@ function HtmlBody({ html }: { html: string }) {
     if (!frame) return;
     let ro: ResizeObserver | null = null;
     const onLoad = () => {
-      const doc = frame.contentDocument;
-      if (!doc) return;
+      const doc = frame.contentDocument as (Document & { __bound?: boolean }) | null;
+      if (!doc || doc.__bound) return;
+      doc.__bound = true;
       const measure = () => setHeight(Math.max(60, doc.documentElement.scrollHeight));
       measure();
       ro = new ResizeObserver(measure);
@@ -60,16 +71,17 @@ function HtmlBody({ html }: { html: string }) {
         const a = (e.target as HTMLElement).closest("a");
         if (!a) return;
         e.preventDefault();
-        const href = a.getAttribute("href") || "";
-        if (/^(https?:|mailto:)/i.test(href)) api.openUrl(href);
+        openLink(a.getAttribute("href") || "", onMailto);
       });
     };
     frame.addEventListener("load", onLoad);
+    // Ist der Inhalt schon geladen, bevor wir lauschen, sofort einrichten.
+    if (frame.contentDocument?.readyState === "complete" && frame.contentDocument.body?.childNodes.length) onLoad();
     return () => {
       frame.removeEventListener("load", onLoad);
       ro?.disconnect();
     };
-  }, [html]);
+  }, [html, onMailto]);
 
   return (
     <iframe
@@ -213,7 +225,7 @@ export function Reader(p: Props) {
         )}
 
         {d.bodyHtml ? (
-          <HtmlBody html={d.bodyHtml} />
+          <HtmlBody html={d.bodyHtml} onMailto={p.onMailto} />
         ) : (
           <div
             className="text-body"
@@ -221,7 +233,7 @@ export function Reader(p: Props) {
               const a = (e.target as HTMLElement).closest("a[data-ext]");
               if (a) {
                 e.preventDefault();
-                api.openUrl(a.getAttribute("href")!);
+                openLink(a.getAttribute("href")!, p.onMailto);
               }
             }}
           >

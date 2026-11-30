@@ -169,7 +169,7 @@ pub fn sanitize_html(html: &str, allow_remote: bool) -> (String, bool) {
         .add_tag_attributes("td", ["colspan", "rowspan", "nowrap"])
         .add_tag_attributes("table", ["cellpadding", "cellspacing"])
         .link_rel(Some("noopener noreferrer"))
-        .url_schemes(["http", "https", "mailto", "data", "cid"].into_iter().collect())
+        .url_schemes(["http", "https", "mailto", "tel", "data", "cid"].into_iter().collect())
         .attribute_filter(move |el, attr, val| {
             if el == "img" && attr == "src" {
                 let lower = val.to_ascii_lowercase();
@@ -215,5 +215,8 @@ mod tests {
         assert!(!out.contains("script"));
         let (out2, _) = sanitize_html("<img src=\"https://t.example/p.gif\">", true);
         assert!(out2.contains("t.example"));
+        let (links, _) = sanitize_html("<a href=\"tel:+436501234\">Tel</a><a href=\"mailto:a@b.at\">M</a>", false);
+        assert!(links.contains("tel:+436501234"));
+        assert!(links.contains("mailto:a@b.at"));
     }
 }
