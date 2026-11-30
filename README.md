@@ -1,18 +1,29 @@
 # Mail
 
 Ein schlanker Mail-Client für Windows mit gemeinsamem Posteingang für alle Konten,
-Suche über alle Postfächer und Signaturen pro Konto. Optisch an Apple Mail angelehnt.
+Suche über alle Postfächer und Signaturen pro Absenderadresse. Optisch an Apple Mail angelehnt.
 
-## Was er kann (Version 0.1)
+## Installieren
+
+Die aktuelle Version gibt es auf der Download-Seite:
+https://github.com/dermeistereder/mailclient/releases/latest
+
+Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
+Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
+
+## Was er kann (Version 0.2)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
-- **Ordner:** Ordner und Unterordner pro Konto anlegen, Mails per Ziehen oder über „Verschieben nach …“ ablegen. Alles wird mit dem Server abgeglichen.
+- **Nicht-destruktiv:** Mails bleiben immer am Server. Löschen entfernt eine Mail nur in der App. Sie landet unter „In der App gelöscht“ und lässt sich von dort wiederherstellen.
+- **Ordner:** Ordner und Unterordner pro Konto anlegen, Mails per Ziehen oder über „Verschieben nach …“ ablegen. Das passiert am Server, damit die Ordner auch im Webmail und am Handy gleich sind.
+- **Entwürfe am Server:** werden beim Schreiben automatisch im Entwürfe-Ordner des Kontos gespeichert und lassen sich auf anderen Geräten weiterschreiben (und umgekehrt). Nach dem Senden wird der Entwurf entfernt.
+- **Identitäten:** weitere Absenderadressen pro Konto (z. B. office@ neben der persönlichen Adresse), jede mit eigenem Absendernamen und eigener Signatur. Beim Antworten wird automatisch die Adresse gewählt, an die die Mail ging.
+- **Signaturen mit Bildern und HTML:** Editor mit fett, kursiv, Link und Bild, umschaltbar auf HTML-Code. Mails werden als HTML mit zusätzlicher Textfassung verschickt, Bilder als eingebettete Anhänge.
 - **Verfassen:** An, Cc und Bcc mit Vorschlägen aus den Kontakten. Wechselt man den Absender, wird nur die Signatur getauscht, Text und Empfänger bleiben.
-- **Signaturen** pro Konto, in der Mail änderbar und als neuer Standard speicherbar.
-- **Kontakte:** Adressen, mit denen man Mails austauscht, werden automatisch vorgeschlagen. Absender lassen sich mit einem Klick als Kontakt speichern.
-- **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt.
-- **Passwörter** liegen in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei.
+- **Google:** Anmeldung über das Google-Fenster (auch Google Workspace). Google Kontakte werden abgeglichen, Absender lassen sich mit einem Klick dort speichern.
+- **Spaltenbreiten** per Maus verstellbar (Doppelklick setzt zurück). Die App merkt sie sich.
+- **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt. Passwörter liegen in der Windows-Anmeldeinformationsverwaltung.
 - Abgleich beim Start, alle 5 Minuten und auf Knopfdruck.
 
 ### Tastenkürzel
@@ -22,34 +33,39 @@ Suche über alle Postfächer und Signaturen pro Konto. Optisch an Apple Mail ang
 | Strg+N | Neue E-Mail |
 | Strg+R / Strg+Umschalt+R | Antworten / Allen antworten |
 | Strg+Enter | Senden |
+| Strg+S | Entwurf sofort speichern |
 | ↑ / ↓ | Vorherige / nächste Mail |
-| Entf | In den Papierkorb |
+| Entf | In der App löschen (am Server bleibt die Mail) |
 
 ## Konten einrichten
 
 - **Eigene Domain beim Webhoster:** E-Mail-Adresse und Passwort eingeben, dann die Serveradressen prüfen. Die richtigen Werte stehen meist beim Webhoster unter „E-Mail-Programm einrichten“.
-- **Gmail:** Vorerst mit einem App-Passwort (Google-Konto → Sicherheit → Bestätigung in zwei Schritten → App-Passwörter). Die Anmeldung über Google und der Zugriff auf Google Kontakte folgen in Version 0.2.
+- **Gmail und Google Workspace:** „Mit Google anmelden“. Solange die Google-Einrichtung (siehe unten) fehlt, alternativ mit App-Passwort.
 
-## Installer bauen
+## Neue Version veröffentlichen
 
-Bei jedem Push auf `main` baut GitHub Actions den Windows-Installer.
-Er liegt danach unter **Actions → letzter Lauf → Artifacts → Mail-Installer-Windows**.
+1. Versionsnummer in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen.
+2. Einen Tag setzen und hochladen, z. B. `git tag v0.2.1` und `git push origin v0.2.1`.
+3. GitHub Actions baut den Installer und veröffentlicht ihn auf der Download-Seite. Alle Installationen bieten das Update an.
 
-Selbst bauen (Windows, mit installiertem Node.js 22 und Rust):
+Ein Push auf `main` ohne Tag baut nur einen Test-Installer (unter Actions → Artifacts).
 
-```
-npm ci
-npx tauri build
-```
+Im Repository müssen unter **Settings → Secrets and variables → Actions** hinterlegt sein:
+
+| Name | Inhalt |
+| --- | --- |
+| `TAURI_SIGNING_PRIVATE_KEY` | privater Schlüssel, mit dem Updates signiert werden |
+| `GOOGLE_CLIENT_ID` | Client-ID aus der Google Cloud Console |
+| `GOOGLE_CLIENT_SECRET` | Client-Secret aus der Google Cloud Console |
+
+Ohne die Google-Einträge funktioniert alles außer der Anmeldung über Google.
 
 ## Aufbau
 
 - `src/`: Oberfläche (React, TypeScript). Läuft sie im Browser statt in der App, zeigt sie Beispieldaten (`src/mock.ts`).
-- `src-tauri/`: Hintergrundteil (Rust, Tauri 2): IMAP-Abgleich, SMTP-Versand, lokale SQLite-Datenbank mit Volltextsuche.
+- `src-tauri/`: Hintergrundteil (Rust, Tauri 2): IMAP-Abgleich, SMTP-Versand, Google-Anmeldung, lokale SQLite-Datenbank mit Volltextsuche.
 
 ## Geplant
 
-- Anmeldung bei Google per OAuth und Abgleich mit Google Kontakte (lesen und neue Kontakte anlegen)
 - Anhänge ansehen, speichern und mitschicken
-- Entwürfe automatisch speichern
 - Sofortige Benachrichtigung bei neuen Mails (IMAP IDLE)
