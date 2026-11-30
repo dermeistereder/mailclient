@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import type { Account, ComposeInit, Contact } from "../types";
-import { composeBody, initials } from "../util";
+import type { ComposeInit, Contact, Outgoing, Sender } from "../types";
+import { composeBody, composeHtml, initials, newMessageId, signatureHtml } from "../util";
 import { Icon } from "./Icon";
+import { SignatureEditor } from "./SignatureEditor";
 
 interface Props {
   init: ComposeInit;
-  accounts: Account[];
+  senders: Sender[];
   onClose: () => void;
   onSent: () => void;
   onSignatureSaved: () => void;
+  onDraftsChanged: () => void;
 }
+
+const AUTOSAVE_MS = 4000;
 
 /** Empfängerfeld mit Vorschlägen aus den Kontakten. Mehrere Adressen werden mit Komma getrennt. */
 function RecipientField(props: { id: string; label: string; value: string; onChange: (v: string) => void; autoFocus?: boolean; extra?: React.ReactNode }) {
@@ -97,7 +101,8 @@ function RecipientField(props: { id: string; label: string; value: string; onCha
                 <span className="suggest-name">{c.name || c.email}</span>
                 <span className="suggest-mail">{c.email}</span>
               </span>
-              {c.source !== "seen" && <span className="suggest-tag">Kontakt</span>}
+              {c.source === "google" && <span className="suggest-tag">Google Kontakte</span>}
+              {c.source === "saved" && <span className="suggest-tag">Kontakt</span>}
             </button>
           ))}
         </div>
@@ -106,45 +111,121 @@ function RecipientField(props: { id: string; label: string; value: string; onCha
   );
 }
 
-export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: Props) {
-  const accountOf = (id: number) => accounts.find((a) => a.id === id);
-  const [accountId, setAccountId] = useState(init.accountId);
+export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDraftsChanged }: Props) {
+  const senderOf = (key: string) => senders.find((s) => s.key === key) ?? senders[0];
+  const [senderKey, setSenderKey] = useState(senderOf(init.senderKey)?.key ?? "");
+  const sender = senderOf(senderKey);
   const [to, setTo] = useState(init.to);
   const [cc, setCc] = useState(init.cc);
-  const [bcc, setBcc] = useState("");
-  const [showCc, setShowCc] = useState(init.cc.length > 0);
+  const [bcc, setBcc] = useState(init.bcc ?? "");
+  const [showCc, setShowCc] = useState(init.cc.length > 0 || !!init.bcc);
   const [subject, setSubject] = useState(init.subject);
-  const [body, setBody] = useState("");
+  const [body, setBody] = useState(init.body ?? "");
   const [quote, setQuote] = useState(init.quote);
-  const [signature, setSignature] = useState(accountOf(init.accountId)?.signature ?? "");
-  const [sigEdited, setSigEdited] = useState(false);
+  const [signature, setSignature] = useState(init.signature ?? signatureHtml(sender?.signature ?? ""));
+  const [sigEdited, setSigEdited] = useState(init.signature !== undefined && init.signature !== signatureHtml(sender?.signature ?? ""));
   const [sigNote, setSigNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [draftState, setDraftState] = useState<string | null>(init.draftId ? "Entwurf vom Server geöffnet" : null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+
+  // Entwurf: feste Kennung, und in welchen Konten bereits eine Fassung am Server liegt
+  const draftId = useRef(init.draftId ?? newMessageId(sender?.email ?? ""));
+  const draftAccounts = useRef<Set<number>>(new Set(init.draftAccountId ? [init.draftAccountId] : []));
+  const [changeCount, setChangeCount] = useState(0);
+  const savedCount = useRef(0);
+  const saving = useRef<Promise<void> | null>(null);
+  const touch = () => setChangeCount((n) => n + 1);
 
   useEffect(() => {
     // Bei Antworten gleich in den Text springen, sonst ins Empfängerfeld.
     if (init.to) bodyRef.current?.focus();
   }, [init.to]);
 
+  const outgoing = useCallback((): Outgoing => ({
+    accountId: sender.accountId,
+    identityId: sender.identityId,
+    to,
+    cc: showCc ? cc : "",
+    bcc: showCc ? bcc : "",
+    subject,
+    text: composeBody(body, signature, quote),
+    html: composeHtml(body, signature, quote),
+    inReplyTo: init.inReplyTo,
+    messageId: draftId.current,
+  }), [sender, to, cc, bcc, showCc, subject, body, signature, quote, init.inReplyTo]);
+
+  const hasContent = body.trim() !== "" || subject.trim() !== "" || (to.trim() !== "" && to !== init.to);
+
+  /** Entwurf am Server speichern. Wechselt das Konto, wird die alte Fassung dort entfernt. */
+  const saveDraft = useCallback(async () => {
+    if (!sender || !hasContent) return;
+    const mail = outgoing();
+    const count = changeCount;
+    setDraftState("Entwurf wird gespeichert …");
+    const run = (async () => {
+      try {
+        await api.saveDraft(mail);
+        for (const acc of [...draftAccounts.current]) {
+          if (acc !== mail.accountId) {
+            await api.discardDraft(acc, draftId.current).catch(() => {});
+            draftAccounts.current.delete(acc);
+          }
+        }
+        draftAccounts.current.add(mail.accountId);
+        savedCount.current = count;
+        const time = new Date().toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+        setDraftState(`Entwurf am Server gespeichert (${time})`);
+        onDraftsChanged();
+      } catch (e) {
+        setDraftState(`Entwurf nicht gespeichert: ${e}`);
+      }
+    })();
+    saving.current = run;
+    await run;
+    saving.current = null;
+  }, [sender, hasContent, outgoing, changeCount, onDraftsChanged]);
+
+  // Automatisch speichern, wenn eine Weile nichts getippt wurde
+  useEffect(() => {
+    if (changeCount === 0 || changeCount === savedCount.current || sending) return;
+    const t = window.setTimeout(() => {
+      if (!saving.current) saveDraft();
+    }, AUTOSAVE_MS);
+    return () => window.clearTimeout(t);
+  }, [changeCount, saveDraft, sending]);
+
   /** Absender wechseln: nur die Signatur wird getauscht, Text und Empfänger bleiben. */
-  const changeAccount = (id: number) => {
-    const acc = accountOf(id);
-    if (!acc) return;
-    setAccountId(id);
-    if (sigEdited && !window.confirm("Du hast die Signatur in dieser Mail geändert. Durch die Signatur des neuen Kontos ersetzen?")) {
-      setSigNote(`Absender geändert auf ${acc.name}. Deine geänderte Signatur wurde beibehalten.`);
+  const changeSender = (key: string) => {
+    const next = senderOf(key);
+    if (!next) return;
+    setSenderKey(key);
+    touch();
+    if (sigEdited && !window.confirm("Du hast die Signatur in dieser Mail geändert. Durch die Signatur der neuen Absenderadresse ersetzen?")) {
+      setSigNote(`Absender geändert auf ${next.email}. Deine geänderte Signatur wurde beibehalten.`);
       return;
     }
-    setSignature(acc.signature);
+    setSignature(signatureHtml(next.signature));
     setSigEdited(false);
-    setSigNote(`Absender geändert auf ${acc.name}. Signatur wurde angepasst, dein Text bleibt erhalten.`);
+    setSigNote(`Absender geändert auf ${next.email}. Signatur wurde angepasst, dein Text bleibt erhalten.`);
   };
 
-  const dirty = body.trim() || subject !== init.subject || to !== init.to;
-  const close = () => {
-    if (dirty && !window.confirm("Diese Nachricht verwerfen?")) return;
+  /** Schließen behält den Entwurf am Server. */
+  const close = async () => {
+    if (hasContent && changeCount !== savedCount.current) {
+      await saving.current;
+      await saveDraft();
+    }
+    onClose();
+  };
+
+  /** Verwerfen löscht auch den Entwurf am Server. */
+  const discard = async () => {
+    if (hasContent && !window.confirm("Diese Nachricht verwerfen? Ein gespeicherter Entwurf wird auch am Server entfernt.")) return;
+    await saving.current;
+    for (const acc of draftAccounts.current) await api.discardDraft(acc, draftId.current).catch(() => {});
+    if (draftAccounts.current.size) onDraftsChanged();
     onClose();
   };
 
@@ -152,15 +233,8 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
     setError(null);
     setSending(true);
     try {
-      await api.sendMail({
-        accountId,
-        to,
-        cc: showCc ? cc : "",
-        bcc: showCc ? bcc : "",
-        subject,
-        body: composeBody(body, signature, quote),
-        inReplyTo: init.inReplyTo,
-      });
+      await saving.current;
+      await api.sendMail(outgoing(), [...draftAccounts.current]);
       onSent();
     } catch (e) {
       setError(String(e));
@@ -169,11 +243,13 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
   };
 
   const saveSignature = async () => {
-    await api.updateSignature(accountId, signature);
+    await api.updateSignature(sender.accountId, sender.identityId, signature);
     setSigEdited(false);
-    setSigNote(`Signatur für ${accountOf(accountId)?.name} gespeichert.`);
+    setSigNote(`Signatur für ${sender.email} gespeichert.`);
     onSignatureSaved();
   };
+
+  if (!sender) return null;
 
   return (
     <div
@@ -182,6 +258,9 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
           e.preventDefault();
           if (!sending) send();
+        } else if (e.key === "s" && (e.ctrlKey || e.metaKey)) {
+          e.preventDefault();
+          saveDraft();
         } else if (e.key === "Escape") {
           close();
         }
@@ -190,7 +269,12 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
       <div className="dialog compose" role="dialog" aria-label="Neue E-Mail">
         <div className="dialog-head">
           <span className="dialog-title">{subject || "Neue E-Mail"}</span>
-          <button className="ghost-btn plain" onClick={close}>Verwerfen</button>
+          <button className="icon-btn" onClick={discard} aria-label="Verwerfen" title="Verwerfen (löscht auch den Entwurf)">
+            <Icon name="trash" />
+          </button>
+          <button className="ghost-btn plain" onClick={close} title="Schließen und als Entwurf behalten (Esc)">
+            Schließen
+          </button>
           <button className="primary-btn small" onClick={send} disabled={sending} title="Senden (Strg+Enter)">
             {sending ? "Wird gesendet …" : "Senden"}
           </button>
@@ -198,10 +282,10 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
         {error && <div className="error-bar">{error}</div>}
         <div className="field">
           <label htmlFor="c-from">Von</label>
-          <select id="c-from" value={accountId} onChange={(e) => changeAccount(Number(e.target.value))}>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name} · {a.email}
+          <select id="c-from" value={senderKey} onChange={(e) => changeSender(e.target.value)}>
+            {senders.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
               </option>
             ))}
           </select>
@@ -210,42 +294,55 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
           id="c-to"
           label="An"
           value={to}
-          onChange={setTo}
+          onChange={(v) => {
+            setTo(v);
+            touch();
+          }}
           autoFocus={!init.to}
           extra={!showCc && <button type="button" className="link-btn" onClick={() => setShowCc(true)}>Cc/Bcc</button>}
         />
         {showCc && (
           <>
-            <RecipientField id="c-cc" label="Cc" value={cc} onChange={setCc} />
-            <RecipientField id="c-bcc" label="Bcc" value={bcc} onChange={setBcc} />
+            <RecipientField id="c-cc" label="Cc" value={cc} onChange={(v) => { setCc(v); touch(); }} />
+            <RecipientField id="c-bcc" label="Bcc" value={bcc} onChange={(v) => { setBcc(v); touch(); }} />
           </>
         )}
         <div className="field">
           <label htmlFor="c-subject">Betreff</label>
-          <input id="c-subject" type="text" value={subject} onChange={(e) => setSubject(e.target.value)} />
+          <input id="c-subject" type="text" value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} />
         </div>
         {sigNote && <div className="info-bar">{sigNote}</div>}
         <div className="compose-scroll">
           <label htmlFor="c-body" className="sr-only">Nachricht</label>
-          <textarea id="c-body" ref={bodyRef} className="compose-body" value={body} onChange={(e) => setBody(e.target.value)} placeholder="Nachricht schreiben …" />
+          <textarea
+            id="c-body"
+            ref={bodyRef}
+            className="compose-body"
+            value={body}
+            onChange={(e) => {
+              setBody(e.target.value);
+              touch();
+            }}
+            placeholder="Nachricht schreiben …"
+          />
           <div className="sig-block">
             <div className="sig-head">
               <label htmlFor="c-sig">Signatur</label>
               {sigEdited && (
                 <button type="button" className="link-btn" onClick={saveSignature}>
-                  Als Standard für {accountOf(accountId)?.name} speichern
+                  Als Standard für {sender.email} speichern
                 </button>
               )}
             </div>
-            <textarea
+            <SignatureEditor
               id="c-sig"
-              className="sig-text"
+              compact
               value={signature}
-              rows={Math.max(2, signature.split("\n").length)}
-              placeholder="Keine Signatur"
-              onChange={(e) => {
-                setSignature(e.target.value);
+              onChange={(html) => {
+                if (html === signature) return;
+                setSignature(html);
                 setSigEdited(true);
+                touch();
               }}
             />
           </div>
@@ -253,7 +350,7 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
             <div className="quote-block">
               <div className="sig-head">
                 <span>Ursprüngliche Nachricht</span>
-                <button type="button" className="link-btn" onClick={() => setQuote("")}>
+                <button type="button" className="link-btn" onClick={() => { setQuote(""); touch(); }}>
                   <Icon name="close" size={12} /> Entfernen
                 </button>
               </div>
@@ -261,6 +358,7 @@ export function Compose({ init, accounts, onClose, onSent, onSignatureSaved }: P
             </div>
           )}
         </div>
+        <div className="compose-foot">{draftState ?? "Entwürfe werden automatisch am Server gespeichert."}</div>
       </div>
     </div>
   );

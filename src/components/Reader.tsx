@@ -16,6 +16,8 @@ interface Props {
   onReply: () => void;
   onForward: () => void;
   onFlash: (msg: string) => void;
+  onRestore: () => void;
+  onContinueDraft: () => void;
 }
 
 const FRAME_CSS = `
@@ -106,10 +108,15 @@ export function Reader(p: Props) {
   }
 
   const saved = contact === "saved" || contact === "google";
+  const isDraft = p.folder?.role === "drafts";
   const addContact = async () => {
-    await api.saveContact(d.fromAddr, d.fromName);
-    setContact("saved");
-    p.onFlash(`${senderLabel(d.fromName, d.fromAddr)} zu den Kontakten hinzugefügt`);
+    try {
+      const where = await api.saveContact(d.fromAddr, d.fromName);
+      setContact(where);
+      p.onFlash(`${senderLabel(d.fromName, d.fromAddr)} ${where === "google" ? "zu Google Kontakte" : "zu den Kontakten"} hinzugefügt`);
+    } catch (e) {
+      p.onFlash(String(e));
+    }
   };
 
   return (
@@ -127,7 +134,7 @@ export function Reader(p: Props) {
               {d.fromAddr}
               {saved ? (
                 <span className="contact-ok">
-                  <Icon name="check" size={13} /> In Kontakten
+                  <Icon name="check" size={13} /> {contact === "google" ? "In Google Kontakte" : "In Kontakten"}
                 </span>
               ) : (
                 contact !== undefined && (
@@ -148,6 +155,23 @@ export function Reader(p: Props) {
             </div>
           </div>
         </div>
+
+        {d.hidden === 1 && (
+          <div className="notice">
+            Diese Mail hast du in der App gelöscht. Am Server ist sie unverändert vorhanden.
+            <button className="link-btn" onClick={p.onRestore}>
+              <Icon name="restore" size={14} /> Wiederherstellen
+            </button>
+          </div>
+        )}
+        {isDraft && (
+          <div className="notice info">
+            Das ist ein Entwurf.
+            <button className="primary-btn small" onClick={p.onContinueDraft}>
+              <Icon name="compose" size={14} /> Weiterschreiben
+            </button>
+          </div>
+        )}
 
         <div className="reader-tools">
           <button className="ghost-btn" onClick={p.onReply}>

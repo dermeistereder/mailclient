@@ -21,6 +21,11 @@ const paths: Record<string, JSX.Element> = {
   paperclip: (<path d="M21 11l-8.5 8.5a5 5 0 0 1-7-7L14 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L15 7" />),
   move: (<><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M10 13h6M13 10l3 3-3 3" /></>),
   close: (<path d="M6 6l12 12M18 6L6 18" />),
+  link: (<><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1" /><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" /></>),
+  image: (<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M21 16l-5-5-9 9" /></>),
+  eraser: (<><path d="M7 21h10" /><path d="M5 15l9-9 5 5-9 9H8z" /></>),
+  restore: (<><path d="M4 12a8 8 0 1 0 2.3-5.7" /><path d="M4 4v5h5" /></>),
+  deleted: (<><path d="M4 7h16" /><path d="M6 7l1 13h10l1-13" /><path d="M9 7V4h6v3" /><path d="M10 12l4 4M14 12l-4 4" /></>),
 };
 
 export function Icon({ name, size = 18, className }: { name: keyof typeof paths | string; size?: number; className?: string }) {

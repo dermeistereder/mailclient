@@ -1,6 +1,6 @@
 // Beispieldaten, damit die Oberfläche auch im Browser (ohne echte Konten) angesehen werden kann.
 import type { Api } from "./api";
-import type { Account, Contact, Folder, MessageDetail, Outgoing, Scope } from "./types";
+import type { Account, Contact, Folder, Identity, MessageDetail, Outgoing, Scope } from "./types";
 
 const now = Math.floor(Date.now() / 1000);
 const H = 3600;
@@ -29,7 +29,15 @@ const accounts: Account[] = [
   signature: i === 1 ? "Liebe Grüße\nDein Name" : "Mit freundlichen Grüßen\n\nDein Name\nDeine Firma · Musterstraße 1 · 1010 Wien\nTel. +43 1 234 56 78",
   sort: i,
   lastError: null,
+  authType: i === 1 ? "oauth" : "password",
 }));
+accounts[0].signature =
+  '<p style="margin:0">Mit freundlichen Grüßen</p><p style="margin:8px 0 0"><b>Dein Name</b><br>Deine Firma · Musterstraße 1 · 1010 Wien<br><a href="https://example.at">www.example.at</a></p>';
+
+let identities: Identity[] = [
+  { id: 1, accountId: 1, email: "office@deine-firma.at", displayName: "Deine Firma", signature: "<p>Mit freundlichen Grüßen<br><b>Das Team von Deine Firma</b></p>", sort: 0 },
+];
+accounts[0].email = "vorname@deine-firma.at";
 
 let folderId = 1;
 const folders: Folder[] = [];
@@ -38,8 +46,8 @@ for (const a of accounts) {
     folders.push({ id: folderId++, accountId: a.id, path, name, role, selectable: true, delimiter: "/", unread: 0 });
   add("INBOX", "Posteingang", "inbox");
   add("Sent", "Gesendet", "sent");
-  add("Drafts", "Entwürfe", "drafts");
   add("Trash", "Papierkorb", "trash");
+  add("Drafts", "Entwürfe", "drafts");
   if (a.id === 1) {
     add("Projekte", "Projekte", null);
     add("Projekte/Badsanierung Huber", "Badsanierung Huber", null);
@@ -76,6 +84,8 @@ let messages: MessageDetail[] = raw.map(([acc, fromName, fromAddr, hoursAgo, see
   fromAddr,
   toText: accounts[acc - 1].email,
   ccText: "",
+  bccText: "",
+  hidden: 0,
   date: now - Math.round(hoursAgo * H),
   seen,
   flagged: false,
@@ -92,12 +102,14 @@ const contacts: Contact[] = [
   { name: "Anna Steiner", email: "anna.steiner@beispiel.at", source: "saved" },
 ];
 
-const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen).length;
+const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen && !m.hidden).length;
 const listeners: Record<string, (() => void)[]> = {};
 const emit = (n: string) => (listeners[n] || []).forEach((cb) => cb());
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function inScope(m: MessageDetail, s: Scope) {
+  if (s.kind === "deleted") return m.hidden === 1;
+  if (m.hidden) return false;
   const f = folders.find((x) => x.id === m.folderId)!;
   if (s.kind === "unified") return f.role === "inbox";
   if (s.kind === "role") return f.role === s.role;
@@ -106,19 +118,28 @@ function inScope(m: MessageDetail, s: Scope) {
 
 export const mockApi: Api = {
   listAccounts: async () => accounts.map((a) => ({ ...a })),
-  saveAccount: async (a) => {
+  saveAccount: async (a, _pw, ids) => {
     await wait(600);
-    if (a.id > 0) {
-      Object.assign(accounts.find((x) => x.id === a.id)!, a);
-      return a.id;
+    let id = a.id;
+    if (a.id > 0) Object.assign(accounts.find((x) => x.id === a.id)!, a);
+    else {
+      id = accounts.length + 1;
+      accounts.push({ ...a, id });
     }
-    const id = accounts.length + 1;
-    accounts.push({ ...a, id });
+    let next = Math.max(0, ...identities.map((i) => i.id)) + 1;
+    identities = identities.filter((i) => i.accountId !== id).concat(ids.filter((i) => i.email.trim()).map((i) => ({ ...i, accountId: id, id: i.id > 0 ? i.id : next++ })));
     return id;
   },
-  updateSignature: async (id, sig) => {
-    accounts.find((a) => a.id === id)!.signature = sig;
+  googleAvailable: async () => true,
+  googleSignIn: async () => {
+    await wait(800);
+    return 2;
   },
+  updateSignature: async (accountId, identityId, sig) => {
+    if (identityId) identities.find((i) => i.id === identityId)!.signature = sig;
+    else accounts.find((a) => a.id === accountId)!.signature = sig;
+  },
+  listIdentities: async () => identities.map((i) => ({ ...i })),
   deleteAccount: async (id) => {
     accounts.splice(accounts.findIndex((a) => a.id === id), 1);
   },
@@ -151,18 +172,48 @@ export const mockApi: Api = {
   deleteMessages: async (ids) => {
     for (const id of ids) {
       const m = messages.find((x) => x.id === id)!;
-      const trash = folders.find((f) => f.accountId === m.accountId && f.role === "trash")!;
-      if (m.folderId === trash.id) messages = messages.filter((x) => x.id !== id);
-      else m.folderId = trash.id;
+      m.hidden = m.hidden === 0 ? 1 : 2;
     }
   },
+  restoreMessages: async (ids) => {
+    for (const id of ids) messages.find((x) => x.id === id)!.hidden = 0;
+  },
+  deletedCount: async () => messages.filter((m) => m.hidden === 1).length,
   createFolder: async (accountId, parentId, name) => {
     const parent = folders.find((f) => f.id === parentId);
     const path = parent ? `${parent.path}/${name}` : name;
     folders.push({ id: folderId++, accountId, path, name, role: null, selectable: true, delimiter: "/", unread: 0 });
   },
-  sendMail: async (m: Outgoing) => {
+  saveDraft: async (m: Outgoing) => {
+    await wait(300);
+    const drafts = folders.find((f) => f.accountId === m.accountId && f.role === "drafts")!;
+    messages = messages.filter((x) => !(x.messageId === m.messageId && x.folderId === drafts.id));
+    messages.push({
+      ...messages[0],
+      id: Math.max(...messages.map((x) => x.id)) + 1,
+      folderId: drafts.id,
+      accountId: m.accountId,
+      messageId: m.messageId,
+      subject: m.subject,
+      fromName: "Dein Name",
+      fromAddr: m.identityId ? identities.find((i) => i.id === m.identityId)!.email : accounts[m.accountId - 1].email,
+      toText: m.to,
+      ccText: m.cc,
+      bccText: m.bcc,
+      bodyText: m.text,
+      bodyHtml: m.html,
+      preview: m.text.slice(0, 200),
+      date: Math.floor(Date.now() / 1000),
+      seen: true,
+      hidden: 0,
+    });
+  },
+  discardDraft: async (_acc, id) => {
+    messages = messages.filter((x) => !(x.messageId === id && folders.find((f) => f.id === x.folderId)?.role === "drafts"));
+  },
+  sendMail: async (m: Outgoing, discard) => {
     await wait(700);
+    for (const a of discard) await mockApi.discardDraft(a, m.messageId!);
     const sent = folders.find((f) => f.accountId === m.accountId && f.role === "sent")!;
     messages.push({
       ...messages[0],
@@ -173,8 +224,9 @@ export const mockApi: Api = {
       fromName: "Dein Name",
       fromAddr: accounts[m.accountId - 1].email,
       toText: m.to,
-      bodyText: m.body,
-      preview: m.body.slice(0, 200),
+      bodyText: m.text,
+      bodyHtml: m.html,
+      preview: m.text.slice(0, 200),
       date: Math.floor(Date.now() / 1000),
       seen: true,
     });
@@ -185,8 +237,9 @@ export const mockApi: Api = {
   },
   saveContact: async (email, name) => {
     const c = contacts.find((x) => x.email === email);
-    if (c) c.source = "saved";
-    else contacts.push({ email, name, source: "saved" });
+    if (c) c.source = "google";
+    else contacts.push({ email, name, source: "google" });
+    return "google";
   },
   contactSource: async (email) => contacts.find((c) => c.email === email)?.source ?? null,
   syncNow: async () => {

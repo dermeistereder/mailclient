@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
-import type { Account, ComposeInit, Folder, MessageDetail, MessageSummary, Scope } from "./types";
+import { api, checkForUpdate, type UpdateInfo } from "./api";
+import type { Account, ComposeInit, Folder, Identity, MessageDetail, MessageSummary, Scope, Sender } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { MessageList } from "./components/MessageList";
 import { Reader } from "./components/Reader";
 import { Compose } from "./components/Compose";
 import { AccountDialog } from "./components/AccountDialog";
 import { Icon } from "./components/Icon";
-import { ROLE_NAMES, quoteFor } from "./util";
+import { ROLE_NAMES, parseDraft, quoteFor } from "./util";
+import { Splitter, useStoredWidth } from "./components/Splitter";
 
 const PAGE = 200;
 const AUTO_SYNC_MS = 5 * 60 * 1000;
@@ -31,6 +32,13 @@ export default function App() {
   const [accountDialog, setAccountDialog] = useState<Account | "new" | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [identities, setIdentities] = useState<Identity[]>([]);
+  const [deletedCount, setDeletedCount] = useState(0);
+  const [googleAvailable, setGoogleAvailable] = useState(false);
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<number | null | "start">(null);
+  const [sidebarWidth, setSidebarWidth] = useStoredWidth("sidebarWidth", 250, 180, 420);
+  const [listWidth, setListWidth] = useStoredWidth("listWidth", 370, 260, 900);
   const listLimit = useRef(PAGE);
 
   const searching = query.trim().length > 0;
@@ -41,9 +49,11 @@ export default function App() {
   }, []);
 
   const loadMeta = useCallback(async () => {
-    const [a, f] = await Promise.all([api.listAccounts(), api.listFolders()]);
+    const [a, f, i, d] = await Promise.all([api.listAccounts(), api.listFolders(), api.listIdentities(), api.deletedCount()]);
     setAccounts(a);
     setFolders(f);
+    setIdentities(i);
+    setDeletedCount(d);
   }, []);
 
   const loadList = useCallback(async () => {
@@ -72,6 +82,12 @@ export default function App() {
     });
     if (!started) setSyncing(await api.isSyncing().catch(() => false));
   }, [flash]);
+
+  // Beim Start: nach Updates fragen und prüfen, ob die Google-Anmeldung eingerichtet ist
+  useEffect(() => {
+    api.googleAvailable().then(setGoogleAvailable).catch(() => {});
+    checkForUpdate().then(setUpdate).catch(() => {});
+  }, []);
 
   // Erstes Laden und regelmäßiger Abgleich
   useEffect(() => {
@@ -163,6 +179,7 @@ export default function App() {
     if (searching) return { main: "Suche", sub: `${messages.length} Treffer in allen Postfächern` };
     if (scope.kind === "unified") return { main: "Alle Eingänge", sub: `${accounts.length} Konten` };
     if (scope.kind === "role") return { main: ROLE_NAMES[scope.role], sub: "Alle Konten" };
+    if (scope.kind === "deleted") return { main: "In der App gelöscht", sub: "Am Server weiterhin vorhanden" };
     const f = folderById.get(scope.folderId);
     const a = f ? accountById.get(f.accountId) : undefined;
     return { main: f?.name ?? "", sub: a?.email ?? "" };
@@ -171,6 +188,25 @@ export default function App() {
   const multiAccount = searching || scope.kind !== "folder";
 
   // ---------- Aktionen ----------
+
+  // Alle wählbaren Absender: Hauptadresse jedes Kontos plus seine weiteren Adressen
+  const senders: Sender[] = useMemo(
+    () =>
+      accounts.flatMap((a) => [
+        { key: `a${a.id}`, accountId: a.id, identityId: null, email: a.email, displayName: a.displayName, signature: a.signature, label: `${a.name} · ${a.email}` },
+        ...identities
+          .filter((i) => i.accountId === a.id)
+          .map((i) => ({ key: `i${i.id}`, accountId: a.id, identityId: i.id, email: i.email, displayName: i.displayName, signature: i.signature, label: `${a.name} · ${i.email}` })),
+      ]),
+    [accounts, identities],
+  );
+
+  /** Passende Absenderadresse: die, an die die Mail ging, sonst die Hauptadresse des Kontos. */
+  const senderKeyFor = (accountId: number, addressed = ""): string => {
+    const own = senders.filter((s) => s.accountId === accountId);
+    const hit = own.find((s) => addressed.toLowerCase().includes(s.email.toLowerCase()));
+    return (hit ?? own[0] ?? senders[0])?.key ?? "";
+  };
 
   const defaultAccountId = (): number | null => {
     if (detail) return detail.accountId;
@@ -184,7 +220,29 @@ export default function App() {
       setAccountDialog("new");
       return;
     }
-    setCompose({ accountId: id, to: "", cc: "", subject: "", quote: "", inReplyTo: null });
+    setCompose({ senderKey: senderKeyFor(id), to: "", cc: "", subject: "", quote: "", inReplyTo: null });
+  };
+
+  const continueDraft = () => {
+    if (!detail) return;
+    const list = (s: string) => {
+      const clean = s.replace(/[\s,]+$/, "");
+      return clean ? clean + ", " : "";
+    };
+    const parts = parseDraft(detail.bodyHtml, detail.bodyText);
+    setCompose({
+      senderKey: senderKeyFor(detail.accountId, detail.fromAddr),
+      to: list(detail.toText),
+      cc: list(detail.ccText),
+      bcc: list(detail.bccText),
+      subject: detail.subject,
+      body: parts.body,
+      signature: parts.signature,
+      quote: parts.quote,
+      inReplyTo: null,
+      draftId: detail.messageId ?? undefined,
+      draftAccountId: detail.accountId,
+    });
   };
 
   const reply = (all: boolean) => {
@@ -203,7 +261,7 @@ export default function App() {
     }
     const subject = /^(re|aw):/i.test(detail.subject) ? detail.subject : `Re: ${detail.subject}`;
     setCompose({
-      accountId: detail.accountId,
+      senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`),
       to: from + ", ",
       cc: cc ? cc + ", " : "",
       subject,
@@ -222,7 +280,7 @@ export default function App() {
       `An: ${detail.toText}`,
       "",
     ].join("\n");
-    setCompose({ accountId: detail.accountId, to: "", cc: "", subject, quote: header + detail.bodyText, inReplyTo: null });
+    setCompose({ senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`), to: "", cc: "", subject, quote: header + detail.bodyText, inReplyTo: null });
   };
 
   const removeFromList = (ids: number[]) => {
@@ -232,14 +290,24 @@ export default function App() {
     setSelectedId(rest[Math.min(idx, rest.length - 1)]?.id ?? null);
   };
 
+  /** Löschen nur in der App, am Server bleibt alles. */
   const del = async (ids: number[]) => {
     if (ids.length === 0) return;
+    const permanent = scope.kind === "deleted" && !searching;
     removeFromList(ids);
     try {
       await api.deleteMessages(ids);
+      flash(permanent ? "Aus der App entfernt. Am Server ist die Mail weiterhin vorhanden." : "In der App gelöscht. Am Server bleibt die Mail erhalten.");
     } catch (e) {
       flash(String(e));
     }
+    refresh();
+  };
+
+  const restore = async (ids: number[]) => {
+    removeFromList(ids);
+    await api.restoreMessages(ids).catch((e) => flash(String(e)));
+    flash("Wiederhergestellt");
     refresh();
   };
 
@@ -336,7 +404,7 @@ export default function App() {
           <button className="icon-btn" onClick={forward} disabled={!detail} aria-label="Weiterleiten" title="Weiterleiten">
             <Icon name="forward" />
           </button>
-          <button className="icon-btn" onClick={() => detail && del([detail.id])} disabled={!detail} aria-label="Löschen" title="Löschen (Entf)">
+          <button className="icon-btn" onClick={() => detail && del([detail.id])} disabled={!detail} aria-label="In der App löschen" title="In der App löschen, am Server bleibt die Mail (Entf)">
             <Icon name="trash" />
           </button>
           <button className="primary-btn" onClick={newMail} title="Neue E-Mail (Strg+N)">
@@ -346,11 +414,37 @@ export default function App() {
         </div>
       </header>
 
-      <div className="panes">
+      {update && (
+        <div className="update-bar" role="status">
+          <span>Eine neue Version ({update.version}) ist verfügbar.</span>
+          {updateProgress === null ? (
+            <button
+              className="primary-btn small"
+              onClick={() => {
+                setUpdateProgress("start");
+                update.install((p) => setUpdateProgress(p)).catch((e) => {
+                  setUpdateProgress(null);
+                  flash(`Update fehlgeschlagen: ${e}`);
+                });
+              }}
+            >
+              Jetzt aktualisieren
+            </button>
+          ) : (
+            <span className="muted">
+              Wird installiert{typeof updateProgress === "number" ? ` … ${updateProgress} %` : " …"} Die App startet danach neu.
+            </span>
+          )}
+          <button className="link-btn" onClick={() => setUpdate(null)}>Später</button>
+        </div>
+      )}
+
+      <div className="panes" style={{ ["--sidebar-w" as string]: `${sidebarWidth}px`, ["--list-w" as string]: `${listWidth}px` }}>
         <Sidebar
           accounts={accounts}
           folders={folders}
           scope={searching ? null : scope}
+          deletedCount={deletedCount}
           unreadInbox={unreadInbox}
           onPick={pickScope}
           onAddAccount={() => setAccountDialog("new")}
@@ -358,6 +452,7 @@ export default function App() {
           onCreateFolder={createFolder}
           onDropMessages={move}
         />
+        <Splitter label="Breite der Seitenleiste" width={sidebarWidth} onChange={(w) => setSidebarWidth(w < 0 ? 250 : w)} />
         <MessageList
           messages={messages}
           selectedId={selectedId}
@@ -370,6 +465,7 @@ export default function App() {
           emptyHint={accounts.length === 0 ? "Noch kein Konto eingerichtet." : searching ? "Keine Treffer." : "Keine Nachrichten."}
           onAddAccount={accounts.length === 0 ? () => setAccountDialog("new") : undefined}
         />
+        <Splitter label="Breite der Mail-Liste" width={listWidth} onChange={(w) => setListWidth(w < 0 ? 370 : w)} />
         <Reader
           detail={detail}
           error={detailError}
@@ -382,13 +478,16 @@ export default function App() {
           onReply={() => reply(false)}
           onForward={forward}
           onFlash={flash}
+          onRestore={() => detail && restore([detail.id])}
+          onContinueDraft={continueDraft}
         />
       </div>
 
       {compose && (
         <Compose
           init={compose}
-          accounts={accounts}
+          senders={senders}
+          onDraftsChanged={refresh}
           onClose={() => setCompose(null)}
           onSent={() => {
             setCompose(null);
@@ -400,7 +499,20 @@ export default function App() {
       )}
       {accountDialog && (
         <AccountDialog
+          key={accountDialog === "new" ? "new" : accountDialog.id}
           account={accountDialog === "new" ? null : accountDialog}
+          identities={accountDialog === "new" ? [] : identities.filter((i) => i.accountId === accountDialog.id)}
+          googleAvailable={googleAvailable}
+          onGoogleSignIn={async (accountId) => {
+            const id = await api.googleSignIn(accountId);
+            await loadMeta();
+            const list = await api.listAccounts();
+            setAccounts(list);
+            // Nach der Anmeldung gleich die Einstellungen (Name, Farbe, Signatur) zeigen
+            setAccountDialog(list.find((a) => a.id === id) ?? null);
+            flash("Mit Google verbunden");
+            sync();
+          }}
           usedColors={accounts.map((a) => a.color)}
           onClose={() => setAccountDialog(null)}
           onSaved={async () => {

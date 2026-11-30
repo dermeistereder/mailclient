@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { Account } from "../types";
-import { ACCOUNT_COLORS } from "../util";
+import type { Account, Identity } from "../types";
+import { ACCOUNT_COLORS, signatureHtml } from "../util";
+import { SignatureEditor } from "./SignatureEditor";
+import { Icon } from "./Icon";
 
 interface Props {
   account: Account | null;
+  identities: Identity[];
+  googleAvailable: boolean;
+  onGoogleSignIn: (accountId: number | null) => Promise<void>;
   usedColors: string[];
   onClose: () => void;
   onSaved: () => void;
@@ -62,7 +67,7 @@ function presetFor(email: string): { server: Server; hint?: string; links?: Link
   };
 }
 
-export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted }: Props) {
+export function AccountDialog({ account, identities: initialIdentities, googleAvailable, onGoogleSignIn, usedColors, onClose, onSaved, onDeleted }: Props) {
   const isNew = account === null;
   const freeColor = ACCOUNT_COLORS.find((c) => !usedColors.includes(c)) ?? ACCOUNT_COLORS[0];
   const [a, setA] = useState<Account>(
@@ -82,8 +87,16 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
       signature: "",
       sort: 0,
       lastError: null,
+      authType: "password",
     },
   );
+  const [identities, setIdentities] = useState<Identity[]>(initialIdentities);
+  const [openIdentity, setOpenIdentity] = useState<number | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const isOauth = a.authType === "oauth";
+  useEffect(() => {
+    setA((x) => ({ ...x, signature: signatureHtml(x.signature) }));
+  }, []);
   const [password, setPassword] = useState("");
   const [serverTouched, setServerTouched] = useState(!isNew);
   const [showServer, setShowServer] = useState(!isNew);
@@ -112,9 +125,11 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
     if (!a.email.includes("@")) return setError("Bitte eine gültige E-Mail-Adresse eingeben.");
     if (!a.imapHost || !a.smtpHost) return setError("Bitte die Serveradressen ausfüllen.");
     if (isNew && !password) return setError("Bitte das Passwort eingeben.");
+    const bad = identities.find((i) => i.email.trim() && !i.email.includes("@"));
+    if (bad) return setError(`Ungültige Absenderadresse: ${bad.email}`);
     setBusy(true);
     try {
-      await api.saveAccount({ ...a, name: a.name.trim() || a.email, username: a.username || a.email }, password || null);
+      await api.saveAccount({ ...a, name: a.name.trim() || a.email, username: a.username || a.email }, password || null, identities.filter((i) => i.email.trim()));
       onSaved();
     } catch (e) {
       setError(String(e));
@@ -122,6 +137,20 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
       setBusy(false);
     }
   };
+
+  const google = async () => {
+    setError(null);
+    setGoogleBusy(true);
+    try {
+      await onGoogleSignIn(account?.id ?? null);
+    } catch (e) {
+      setError(String(e));
+    }
+    setGoogleBusy(false);
+  };
+
+  const setIdentity = (idx: number, patch: Partial<Identity>) =>
+    setIdentities((list) => list.map((x, i) => (i === idx ? { ...x, ...patch } : x)));
 
   const remove = async () => {
     if (!account) return;
@@ -150,18 +179,44 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
         </div>
         {error && <div className="error-bar">{error}</div>}
         <div className="form-body">
+          {isNew && googleAvailable && (
+            <div className="google-box">
+              <button type="button" className="google-btn" onClick={google} disabled={googleBusy}>
+                <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.5z"/><path fill="#34A853" d="M12 23.5c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.4 1.1-3.9 1.1-3 0-5.5-2-6.4-4.7H1.8v3A11.5 11.5 0 0 0 12 23.5z"/><path fill="#FBBC05" d="M5.6 14.2a6.9 6.9 0 0 1 0-4.4v-3H1.8a11.5 11.5 0 0 0 0 10.4z"/><path fill="#EA4335" d="M12 5c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.5 11.5 0 0 0 1.8 6.8l3.8 3C6.5 7 9 5 12 5z"/></svg>
+                {googleBusy ? "Warte auf die Anmeldung im Browser …" : "Mit Google anmelden"}
+              </button>
+              <p>Für Gmail und Google Workspace. Es öffnet sich dein Browser, danach kommst du automatisch hierher zurück. Kein App-Passwort nötig, und deine Google Kontakte werden mit abgeglichen.</p>
+              <div className="or"><span>oder mit Passwort</span></div>
+            </div>
+          )}
           <div className="form-grid">
             <label htmlFor="a-email">E-Mail-Adresse</label>
-            <input id="a-email" type="email" autoFocus={isNew} value={a.email} onChange={(e) => onEmail(e.target.value)} />
+            <input id="a-email" type="email" autoFocus={isNew && !googleAvailable} value={a.email} readOnly={isOauth} onChange={(e) => onEmail(e.target.value)} />
 
-            <label htmlFor="a-pass">Passwort</label>
-            <input
-              id="a-pass"
-              type="password"
-              value={password}
-              placeholder={isNew ? "" : "Unverändert lassen"}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+            {isOauth ? (
+              <>
+                <span className="label">Anmeldung</span>
+                <div className="oauth-row">
+                  <span className="contact-ok"><Icon name="check" size={13} /> Mit Google verbunden</span>
+                  {googleAvailable && (
+                    <button type="button" className="link-btn" onClick={google} disabled={googleBusy}>
+                      {googleBusy ? "Warte auf den Browser …" : "Neu verbinden"}
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <label htmlFor="a-pass">Passwort</label>
+                <input
+                  id="a-pass"
+                  type="password"
+                  value={password}
+                  placeholder={isNew ? "" : "Unverändert lassen"}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </>
+            )}
 
             <label htmlFor="a-name">Name in der Seitenleiste</label>
             <input id="a-name" type="text" value={a.name} placeholder="z. B. Büro" onChange={(e) => set("name", e.target.value)} />
@@ -185,11 +240,50 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
               ))}
             </div>
 
-            <label htmlFor="a-sig">Signatur</label>
-            <textarea id="a-sig" rows={5} value={a.signature} placeholder={"Mit freundlichen Grüßen\n\nDein Name"} onChange={(e) => set("signature", e.target.value)} />
+            <label htmlFor="a-sig" className="top">Signatur</label>
+            <SignatureEditor id="a-sig" value={a.signature} onChange={(html) => set("signature", html)} placeholder="Mit freundlichen Grüßen …" />
           </div>
 
-          {hint && isNew && (
+          <div className="identities">
+            <div className="identities-head">
+              <span className="label">Weitere Absenderadressen</span>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setIdentities((l) => [...l, { id: 0, accountId: a.id, email: "", displayName: a.displayName, signature: a.signature, sort: l.length }]);
+                  setOpenIdentity(identities.length);
+                }}
+              >
+                <Icon name="plus" size={13} /> Adresse hinzufügen
+              </button>
+            </div>
+            <p className="muted small">Zum Beispiel office@ neben deiner persönlichen Adresse. Gesendet wird über dieses Konto, jede Adresse hat ihren eigenen Absendernamen und ihre eigene Signatur.</p>
+            {identities.map((i, idx) => (
+              <div key={idx} className="identity">
+                <div className="identity-row">
+                  <button type="button" className="chev" aria-expanded={openIdentity === idx} aria-label="Details" onClick={() => setOpenIdentity(openIdentity === idx ? null : idx)}>
+                    <Icon name="chevron" size={12} className={openIdentity === idx ? "rot" : ""} />
+                  </button>
+                  <label className="sr-only" htmlFor={`id-mail-${idx}`}>Absenderadresse</label>
+                  <input id={`id-mail-${idx}`} type="email" placeholder="office@deine-firma.at" value={i.email} onChange={(e) => setIdentity(idx, { email: e.target.value })} />
+                  <button type="button" className="icon-btn" aria-label="Adresse entfernen" title="Adresse entfernen" onClick={() => setIdentities((l) => l.filter((_, j) => j !== idx))}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                </div>
+                {openIdentity === idx && (
+                  <div className="form-grid identity-detail">
+                    <label htmlFor={`id-name-${idx}`}>Absendername</label>
+                    <input id={`id-name-${idx}`} type="text" value={i.displayName} onChange={(e) => setIdentity(idx, { displayName: e.target.value })} />
+                    <label htmlFor={`id-sig-${idx}`} className="top">Signatur</label>
+                    <SignatureEditor id={`id-sig-${idx}`} value={signatureHtml(i.signature)} onChange={(html) => setIdentity(idx, { signature: html })} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {hint && isNew && !isOauth && (
             <div className="hint">
               <p>{hint}</p>
               {links && (
@@ -211,11 +305,13 @@ export function AccountDialog({ account, usedColors, onClose, onSaved, onDeleted
             </div>
           )}
 
+          {!isOauth && (
           <button type="button" className="link-btn" onClick={() => setShowServer((s) => !s)} aria-expanded={showServer}>
             {showServer ? "Servereinstellungen ausblenden" : "Servereinstellungen anzeigen"}
           </button>
+          )}
 
-          {showServer && (
+          {showServer && !isOauth && (
             <div className="form-grid server">
               <label htmlFor="a-user">Benutzername</label>
               <input id="a-user" type="text" value={a.username} onChange={(e) => set("username", e.target.value)} />

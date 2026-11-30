@@ -14,6 +14,28 @@ export interface Account {
   signature: string;
   sort: number;
   lastError: string | null;
+  authType: "password" | "oauth";
+}
+
+/** Zusätzliche Absenderadresse eines Kontos, z. B. office@ neben stephan@ */
+export interface Identity {
+  id: number;
+  accountId: number;
+  email: string;
+  displayName: string;
+  signature: string;
+  sort: number;
+}
+
+/** Eine wählbare Absenderadresse: die Hauptadresse eines Kontos oder eine Identität. */
+export interface Sender {
+  key: string;
+  accountId: number;
+  identityId: number | null;
+  email: string;
+  displayName: string;
+  signature: string;
+  label: string;
 }
 
 export type Role = "inbox" | "sent" | "drafts" | "trash" | "junk" | "archive";
@@ -48,6 +70,8 @@ export interface MessageDetail extends MessageSummary {
   messageId: string | null;
   toText: string;
   ccText: string;
+  bccText: string;
+  hidden: number;
   bodyText: string;
   bodyHtml: string | null;
   bodyLoaded: boolean;
@@ -63,23 +87,34 @@ export interface Contact {
 export type Scope =
   | { kind: "unified" }
   | { kind: "role"; role: Role }
-  | { kind: "folder"; folderId: number };
+  | { kind: "folder"; folderId: number }
+  | { kind: "deleted" };
 
 export interface Outgoing {
   accountId: number;
+  identityId: number | null;
   to: string;
   cc: string;
   bcc: string;
   subject: string;
-  body: string;
+  text: string;
+  html: string;
   inReplyTo: string | null;
+  messageId: string | null;
 }
 
 export interface ComposeInit {
-  accountId: number;
+  senderKey: string;
   to: string;
   cc: string;
+  bcc?: string;
   subject: string;
+  body?: string;
+  /** HTML der Signatur, wenn ein Entwurf fortgesetzt wird */
+  signature?: string;
   quote: string;
   inReplyTo: string | null;
+  /** Message-ID eines am Server gespeicherten Entwurfs, der fortgesetzt wird */
+  draftId?: string;
+  draftAccountId?: number;
 }

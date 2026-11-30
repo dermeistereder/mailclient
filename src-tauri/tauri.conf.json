@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mail",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "at.meistereder.mail",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -26,10 +26,35 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico", "icons/icon.png"],
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
     "windows": {
-      "nsis": { "languages": ["German"], "installMode": "currentUser" }
+      "nsis": {
+        "languages": [
+          "German"
+        ],
+        "installMode": "currentUser"
+      }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGOEE5N0E0RUEzRkZGRkUKUldUKy96L3FwSmVLWDFwYXNZbnNxQk03TmZCNGlhQzdVSWVxTFY5aFB2S3p2bUZLTVpSMnRkNTIK",
+      "endpoints": [
+        "https://github.com/dermeistereder/mailclient/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

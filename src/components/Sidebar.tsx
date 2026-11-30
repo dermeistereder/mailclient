@@ -11,6 +11,7 @@ interface Props {
   accounts: Account[];
   folders: Folder[];
   scope: Scope | null;
+  deletedCount: number;
   unreadInbox: (accountId: number) => number;
   onPick: (s: Scope) => void;
   onAddAccount: () => void;
@@ -175,9 +176,18 @@ export function Sidebar(props: Props) {
       {rolesPresent.map((r) => (
         <button key={r} className={"side-item" + (isActive({ kind: "role", role: r }) ? " active" : "")} onClick={() => props.onPick({ kind: "role", role: r })}>
           <Icon name={ROLE_ICON[r]} size={16} />
-          <span className="side-label">{ROLE_NAMES[r]}</span>
+          <span className="side-label">{r === "trash" ? "Papierkorb am Server" : ROLE_NAMES[r]}</span>
         </button>
       ))}
+      <button
+        className={"side-item" + (isActive({ kind: "deleted" }) ? " active" : "")}
+        onClick={() => props.onPick({ kind: "deleted" })}
+        title="Mails, die du in der App gelöscht hast. Am Server sind sie weiterhin vorhanden."
+      >
+        <Icon name="deleted" size={16} />
+        <span className="side-label">In der App gelöscht</span>
+        {props.deletedCount > 0 && <span className="count muted">{props.deletedCount}</span>}
+      </button>
     </nav>
   );
 }

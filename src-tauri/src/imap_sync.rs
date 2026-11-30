@@ -2,7 +2,7 @@
 //! gelöschte Mails. Läuft in einem Hintergrund-Thread.
 
 use crate::db::{self, Account, Db};
-use crate::{mail, secrets, utf7};
+use crate::{google, mail, secrets, utf7};
 use imap::types::{Flag, NameAttribute};
 use std::collections::HashMap;
 use std::net::TcpStream;
@@ -20,7 +20,42 @@ fn e<E: std::fmt::Display>(err: E) -> String {
     err.to_string()
 }
 
-pub fn connect(acc: &Account, password: &str) -> Result<Session, String> {
+/// Zugangsdaten eines Kontos: Passwort oder (bei Google-Anmeldung) ein Zugriffstoken.
+pub enum Cred {
+    Password(String),
+    Token(String),
+}
+
+impl Cred {
+    pub fn secret(&self) -> &str {
+        match self {
+            Cred::Password(s) | Cred::Token(s) => s,
+        }
+    }
+}
+
+pub fn credentials(acc: &Account) -> Result<Cred, String> {
+    let stored = secrets::get_password(acc.id)?;
+    if acc.auth_type == "oauth" {
+        Ok(Cred::Token(google::access_token(acc.id, &stored)?))
+    } else {
+        Ok(Cred::Password(stored))
+    }
+}
+
+struct XOAuth2<'a> {
+    user: &'a str,
+    token: &'a str,
+}
+
+impl imap::Authenticator for XOAuth2<'_> {
+    type Response = String;
+    fn process(&self, _: &[u8]) -> Self::Response {
+        format!("user={}\x01auth=Bearer {}\x01\x01", self.user, self.token)
+    }
+}
+
+pub fn connect(acc: &Account, cred: &Cred) -> Result<Session, String> {
     let tls = native_tls::TlsConnector::builder().build().map_err(e)?;
     let host = acc.imap_host.as_str();
     let client = if acc.imap_security == "starttls" {
@@ -29,16 +64,25 @@ pub fn connect(acc: &Account, password: &str) -> Result<Session, String> {
         imap::connect((host, acc.imap_port), host, &tls)
     }
     .map_err(|err| format!("Verbindung zu {host} fehlgeschlagen: {err}"))?;
-    client
-        .login(&acc.username, password)
-        .map_err(|(err, _)| format!("Anmeldung bei {host} fehlgeschlagen: {err}"))
+    match cred {
+        Cred::Password(pw) => client
+            .login(&acc.username, pw)
+            .map_err(|(err, _)| format!("Anmeldung bei {host} fehlgeschlagen: {err}")),
+        Cred::Token(tok) => client
+            .authenticate("XOAUTH2", &XOAuth2 { user: &acc.username, token: tok })
+            .map_err(|(err, _)| {
+                google::forget(acc.id);
+                format!("Anmeldung bei {host} fehlgeschlagen: {err}")
+            }),
+    }
 }
 
 pub fn open(db: &Db, account_id: i64) -> Result<(Account, Session), String> {
     let conn = db.conn()?;
     let acc = db::get_account(&conn, account_id)?;
-    let pw = secrets::get_password(account_id)?;
-    let s = connect(&acc, &pw)?;
+    drop(conn);
+    let cred = credentials(&acc)?;
+    let s = connect(&acc, &cred)?;
     Ok((acc, s))
 }
 
@@ -313,38 +357,65 @@ pub fn move_messages(db: &Db, ids: &[i64], target_folder: i64) -> Result<(), Str
     Ok(())
 }
 
-/// Löschen = in den Papierkorb verschieben. Liegt die Mail schon dort, wird sie endgültig gelöscht.
-pub fn delete_messages(db: &Db, ids: &[i64]) -> Result<(), String> {
-    let conn = db.conn()?;
-    let mut by_account: HashMap<i64, Vec<i64>> = HashMap::new();
-    let mut final_delete: HashMap<i64, Vec<(i64, u32)>> = HashMap::new();
-    for id in ids {
-        let m = db::get_message(&conn, *id)?;
-        let (_, _, role) = db::get_folder(&conn, m.folder_id)?;
-        match (role.as_deref(), db::folder_by_role(&conn, m.account_id, "trash")?) {
-            (Some("trash"), _) | (_, None) => final_delete.entry(m.folder_id).or_default().push((m.id, m.uid)),
-            (_, Some((trash, _))) => by_account.entry(trash).or_default().push(m.id),
-        }
+/// Entfernt am Server alle Fassungen eines Entwurfs (erkannt an der Message-ID) aus dem
+/// Entwürfe-Ordner, außer der neuesten, wenn `keep_newest` gesetzt ist.
+/// Das ist die einzige Stelle, an der die App am Server löscht.
+fn remove_draft_copies(s: &mut Session, drafts_path: &str, message_id: &str, keep_newest: bool) -> Result<(), String> {
+    s.select(drafts_path).map_err(e)?;
+    let id = message_id.replace('"', "");
+    let mut uids: Vec<u32> = s
+        .uid_search(format!("HEADER Message-ID \"{id}\""))
+        .map_err(e)?
+        .into_iter()
+        .collect();
+    uids.sort_unstable();
+    if keep_newest {
+        uids.pop();
     }
-    drop(conn);
-    for (trash, ids) in by_account {
-        move_messages(db, &ids, trash)?;
+    if uids.is_empty() {
+        return Ok(());
     }
-    for (folder_id, items) in final_delete {
-        let conn = db.conn()?;
-        let (acc, path, _) = db::get_folder(&conn, folder_id)?;
-        drop(conn);
-        let (_, mut s) = open(db, acc)?;
-        s.select(&path).map_err(e)?;
-        let set = uid_set(&items.iter().map(|x| x.1).collect::<Vec<_>>());
-        s.uid_store(&set, "+FLAGS (\\Deleted)").map_err(e)?;
+    let set = uid_set(&uids);
+    s.uid_store(&set, "+FLAGS (\\Deleted)").map_err(e)?;
+    let caps = s.capabilities().map_err(e)?;
+    let uidplus = caps.has_str("UIDPLUS");
+    drop(caps);
+    if uidplus {
+        s.uid_expunge(&set).map_err(e)?;
+    } else {
         s.expunge().map_err(e)?;
-        let _ = s.logout();
-        let conn = db.conn()?;
-        for (id, _) in items {
-            db::delete_message_row(&conn, id)?;
-        }
     }
+    Ok(())
+}
+
+fn drafts_folder(db: &Db, account_id: i64) -> Result<db::FolderSync, String> {
+    let conn = db.conn()?;
+    db::folder_sync_state(&conn, account_id)?
+        .into_iter()
+        .find(|f| f.role.as_deref() == Some("drafts"))
+        .ok_or_else(|| "Dieses Konto hat keinen Entwürfe-Ordner am Server.".to_string())
+}
+
+/// Legt einen Entwurf im Entwürfe-Ordner des Kontos ab und entfernt ältere Fassungen.
+pub fn save_draft(db: &Db, account_id: i64, raw: &[u8], message_id: &str) -> Result<(), String> {
+    let folder = drafts_folder(db, account_id)?;
+    let (acc, mut s) = open(db, account_id)?;
+    s.append_with_flags(&folder.path, raw, &[Flag::Seen, Flag::Draft]).map_err(e)?;
+    remove_draft_copies(&mut s, &folder.path, message_id, true)?;
+    let folder = drafts_folder(db, account_id)?;
+    sync_folder(db, &acc, &mut s, &folder)?;
+    let _ = s.logout();
+    Ok(())
+}
+
+/// Entfernt einen Entwurf ganz (nach dem Senden oder beim Wechsel auf ein anderes Konto).
+pub fn discard_draft(db: &Db, account_id: i64, message_id: &str) -> Result<(), String> {
+    let Ok(folder) = drafts_folder(db, account_id) else { return Ok(()) };
+    let (acc, mut s) = open(db, account_id)?;
+    remove_draft_copies(&mut s, &folder.path, message_id, false)?;
+    let folder = drafts_folder(db, account_id)?;
+    sync_folder(db, &acc, &mut s, &folder)?;
+    let _ = s.logout();
     Ok(())
 }
 
@@ -391,8 +462,8 @@ pub fn append_sent(db: &Db, account_id: i64, raw: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn test_login(acc: &Account, password: &str) -> Result<(), String> {
-    let mut s = connect(acc, password)?;
+pub fn test_login(acc: &Account, cred: &Cred) -> Result<(), String> {
+    let mut s = connect(acc, cred)?;
     let _ = s.logout();
     Ok(())
 }

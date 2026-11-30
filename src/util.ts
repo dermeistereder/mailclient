@@ -46,10 +46,11 @@ export const ROLE_NAMES: Record<string, string> = {
 
 export const ACCOUNT_COLORS = ["#1F5FCC", "#D9822B", "#2E8B57", "#8E44AD", "#B03A2E", "#138D90", "#6B7280", "#B8860B"];
 
-/** Baut den Text, der tatsächlich verschickt wird. */
-export function composeBody(text: string, signature: string, quote: string): string {
+/** Baut die Textfassung, die zusätzlich zum HTML verschickt wird. */
+export function composeBody(text: string, signatureHtmlStr: string, quote: string): string {
   let out = text.replace(/\s+$/, "");
-  if (signature.trim()) out += "\n\n-- \n" + signature.trim();
+  const sig = signatureHtmlStr.trim() ? htmlToText(signatureHtmlStr) : "";
+  if (sig) out += "\n\n-- \n" + sig;
   if (quote.trim()) out += "\n\n" + quote;
   return out;
 }
@@ -58,4 +59,76 @@ export function quoteFor(fromName: string, fromAddr: string, date: number, body:
   const who = fromName ? `${fromName} <${fromAddr}>` : fromAddr;
   const header = `Am ${longDate(date)} schrieb ${who}:`;
   return header + "\n" + body.split("\n").map((l) => "> " + l).join("\n");
+}
+
+// ---------- HTML und Signaturen ----------
+
+export function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+export function textToHtml(s: string): string {
+  return escapeHtml(s).replace(/\r?\n/g, "<br>");
+}
+
+export function looksLikeHtml(s: string): boolean {
+  return /<\/?[a-z][\s\S]*>/i.test(s);
+}
+
+/** Signaturen aus Version 0.1 waren reiner Text. */
+export function signatureHtml(sig: string): string {
+  if (!sig.trim()) return "";
+  return looksLikeHtml(sig) ? sig : textToHtml(sig);
+}
+
+/** HTML in lesbaren Text umwandeln (für die Textfassung der Mail). */
+export function htmlToText(html: string): string {
+  const doc = new DOMParser().parseFromString(
+    html
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|h[1-6]|li|tr)>/gi, "</$1>\n")
+      .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, label) =>
+        label.replace(/<[^>]+>/g, "").trim() === href ? href : `${label} (${href})`,
+      ),
+    "text/html",
+  );
+  return (doc.body.textContent ?? "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Baut die HTML-Fassung der Mail. Die Klassen erlauben es, einen Entwurf später wieder zu zerlegen. */
+export function composeHtml(text: string, signature: string, quote: string): string {
+  let html = `<div class="mail-body">${textToHtml(text.replace(/\s+$/, ""))}</div>`;
+  if (signature.trim()) html += `<br><div class="mail-signature">${signature}</div>`;
+  if (quote.trim()) {
+    html += `<br><blockquote class="mail-quote" style="margin:0 0 0 4px;padding-left:12px;border-left:2px solid #ccc;color:#555">${textToHtml(quote)}</blockquote>`;
+  }
+  return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;line-height:1.5">${html}</div>`;
+}
+
+function textOf(el: Element | null): string {
+  if (!el) return "";
+  const doc = new DOMParser().parseFromString(el.innerHTML.replace(/<br\s*\/?>/gi, "\n"), "text/html");
+  return doc.body.textContent ?? "";
+}
+
+/** Zerlegt einen gespeicherten Entwurf wieder in Text, Signatur und Zitat. */
+export function parseDraft(html: string | null, fallbackText: string): { body: string; signature: string; quote: string } {
+  if (html) {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    const body = doc.querySelector(".mail-body");
+    if (body) {
+      return {
+        body: textOf(body),
+        signature: doc.querySelector(".mail-signature")?.innerHTML ?? "",
+        quote: textOf(doc.querySelector(".mail-quote")),
+      };
+    }
+  }
+  return { body: fallbackText, signature: "", quote: "" };
+}
+
+export function newMessageId(email: string): string {
+  const domain = email.split("@")[1] || "mail.local";
+  const rnd = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  return `<${rnd}@${domain}>`;
 }

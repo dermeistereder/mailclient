@@ -1,14 +1,17 @@
 mod db;
+mod google;
 mod imap_sync;
 mod mail;
 mod secrets;
 mod smtp;
 mod utf7;
 
-use db::{Account, Contact, Db, Folder, MessageDetail, MessageSummary, Scope};
+use db::{Account, Contact, Db, Folder, Identity, MessageDetail, MessageSummary, Scope};
+use imap_sync::Cred;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 struct AppState {
     db: Db,
@@ -17,12 +20,14 @@ struct AppState {
 
 type R<T> = Result<T, String>;
 
-/// IMAP und SMTP blockieren: alles Netzwerkseitige läuft in einem eigenen Thread.
+/// IMAP, SMTP und Google blockieren: alles Netzwerkseitige läuft in einem eigenen Thread.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> R<T> + Send + 'static) -> R<T> {
     tauri::async_runtime::spawn_blocking(f)
         .await
         .map_err(|e| e.to_string())?
 }
+
+// ---------- Konten ----------
 
 #[tauri::command]
 fn list_accounts(state: State<AppState>) -> R<Vec<Account>> {
@@ -30,25 +35,34 @@ fn list_accounts(state: State<AppState>) -> R<Vec<Account>> {
 }
 
 #[tauri::command]
-async fn save_account(state: State<'_, AppState>, account: Account, password: Option<String>) -> R<i64> {
+async fn save_account(
+    state: State<'_, AppState>,
+    account: Account,
+    password: Option<String>,
+    identities: Vec<Identity>,
+) -> R<i64> {
     let db = state.db.clone();
     blocking(move || {
-        let pw = match password.as_deref() {
-            Some(p) if !p.is_empty() => Some(p.to_string()),
-            _ => None,
-        };
+        let pw = password.filter(|p| !p.is_empty());
         // Zugangsdaten prüfen, bevor gespeichert wird.
-        let check_pw = match &pw {
-            Some(p) => p.clone(),
-            None if account.id > 0 => secrets::get_password(account.id)?,
-            None => return Err("Bitte das Passwort eingeben.".into()),
+        let cred = if account.auth_type == "oauth" {
+            imap_sync::credentials(&account)?
+        } else {
+            match &pw {
+                Some(p) => Cred::Password(p.clone()),
+                None if account.id > 0 => Cred::Password(secrets::get_password(account.id)?),
+                None => return Err("Bitte das Passwort eingeben.".into()),
+            }
         };
-        imap_sync::test_login(&account, &check_pw)?;
-        smtp::test_login(&account, &check_pw)?;
+        imap_sync::test_login(&account, &cred)?;
+        smtp::test_login(&account, &cred)?;
         let conn = db.conn()?;
         let id = db::save_account(&conn, &account)?;
+        db::replace_identities(&conn, id, &identities)?;
         if let Some(p) = pw {
-            secrets::set_password(id, &p)?;
+            if account.auth_type != "oauth" {
+                secrets::set_password(id, &p)?;
+            }
         }
         Ok(id)
     })
@@ -56,20 +70,90 @@ async fn save_account(state: State<'_, AppState>, account: Account, password: Op
 }
 
 #[tauri::command]
-fn update_signature(state: State<AppState>, account_id: i64, signature: String) -> R<()> {
+fn google_available() -> bool {
+    google::available()
+}
+
+/// Öffnet die Google-Anmeldung im Browser. Ist das Konto neu, wird es angelegt.
+/// `account_id`: bestehendes Konto neu verbinden.
+#[tauri::command]
+async fn google_sign_in(app: AppHandle, state: State<'_, AppState>, account_id: Option<i64>) -> R<i64> {
+    let db = state.db.clone();
+    blocking(move || {
+        let s = google::sign_in(|url| app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))?;
+        let conn = db.conn()?;
+        let existing = db::list_accounts(&conn)?
+            .into_iter()
+            .find(|a| Some(a.id) == account_id || a.email.eq_ignore_ascii_case(&s.email));
+        let mut acc = existing.unwrap_or(Account {
+            id: 0,
+            name: s.email.split('@').next().unwrap_or(&s.email).to_string(),
+            email: s.email.clone(),
+            display_name: s.name.clone(),
+            color: "#1F5FCC".into(),
+            imap_host: String::new(),
+            imap_port: 993,
+            imap_security: "ssl".into(),
+            smtp_host: String::new(),
+            smtp_port: 465,
+            smtp_security: "ssl".into(),
+            username: s.email.clone(),
+            signature: String::new(),
+            sort: 0,
+            last_error: None,
+            auth_type: "oauth".into(),
+        });
+        acc.email = s.email.clone();
+        acc.username = s.email.clone();
+        acc.imap_host = "imap.gmail.com".into();
+        acc.imap_port = 993;
+        acc.imap_security = "ssl".into();
+        acc.smtp_host = "smtp.gmail.com".into();
+        acc.smtp_port = 465;
+        acc.smtp_security = "ssl".into();
+        acc.auth_type = "oauth".into();
+        if acc.id == 0 {
+            // Freie Farbe wählen
+            let used: Vec<String> = db::list_accounts(&conn)?.into_iter().map(|a| a.color).collect();
+            let palette = ["#1F5FCC", "#D9822B", "#2E8B57", "#8E44AD", "#B03A2E", "#138D90", "#6B7280", "#B8860B"];
+            acc.color = palette.iter().find(|c| !used.contains(&c.to_string())).unwrap_or(&palette[0]).to_string();
+        }
+        let id = db::save_account(&conn, &acc)?;
+        secrets::set_password(id, &s.refresh_token)?;
+        google::forget(id);
+        Ok(id)
+    })
+    .await
+}
+
+#[tauri::command]
+fn update_signature(state: State<AppState>, account_id: i64, identity_id: Option<i64>, signature: String) -> R<()> {
     let conn = state.db.conn()?;
-    let mut a = db::get_account(&conn, account_id)?;
-    a.signature = signature;
-    db::save_account(&conn, &a)?;
-    Ok(())
+    match identity_id {
+        Some(iid) => db::set_identity_signature(&conn, iid, &signature),
+        None => {
+            let mut a = db::get_account(&conn, account_id)?;
+            a.signature = signature;
+            db::save_account(&conn, &a)?;
+            Ok(())
+        }
+    }
 }
 
 #[tauri::command]
 fn delete_account(state: State<AppState>, account_id: i64) -> R<()> {
     db::delete_account(&state.db.conn()?, account_id)?;
     secrets::delete_password(account_id);
+    google::forget(account_id);
     Ok(())
 }
+
+#[tauri::command]
+fn list_identities(state: State<AppState>) -> R<Vec<Identity>> {
+    db::list_identities(&state.db.conn()?)
+}
+
+// ---------- Ordner und Mails ----------
 
 #[tauri::command]
 fn list_folders(state: State<AppState>) -> R<Vec<Folder>> {
@@ -84,6 +168,11 @@ fn list_messages(state: State<AppState>, scope: Scope, limit: i64, offset: i64) 
 #[tauri::command]
 fn search(state: State<AppState>, query: String) -> R<Vec<MessageSummary>> {
     db::search(&state.db.conn()?, &query, 500)
+}
+
+#[tauri::command]
+fn deleted_count(state: State<AppState>) -> R<i64> {
+    db::deleted_count(&state.db.conn()?)
 }
 
 #[tauri::command]
@@ -131,10 +220,15 @@ async fn move_messages(state: State<'_, AppState>, ids: Vec<i64>, folder_id: i64
     blocking(move || imap_sync::move_messages(&db, &ids, folder_id)).await
 }
 
+/// Löschen nur in der App. Am Server bleibt die Mail unverändert.
 #[tauri::command]
-async fn delete_messages(state: State<'_, AppState>, ids: Vec<i64>) -> R<()> {
-    let db = state.db.clone();
-    blocking(move || imap_sync::delete_messages(&db, &ids)).await
+fn delete_messages(state: State<AppState>, ids: Vec<i64>) -> R<()> {
+    db::hide_messages(&state.db.conn()?, &ids)
+}
+
+#[tauri::command]
+fn restore_messages(state: State<AppState>, ids: Vec<i64>) -> R<()> {
+    db::restore_messages(&state.db.conn()?, &ids)
 }
 
 #[tauri::command]
@@ -143,16 +237,32 @@ async fn create_folder(state: State<'_, AppState>, account_id: i64, parent_id: O
     blocking(move || imap_sync::create_folder(&db, account_id, parent_id, &name)).await
 }
 
+// ---------- Senden und Entwürfe ----------
+
+fn sender_for(db: &Db, mail: &smtp::Outgoing) -> R<(Account, smtp::Sender)> {
+    let conn = db.conn()?;
+    let acc = db::get_account(&conn, mail.account_id)?;
+    let sender = match mail.identity_id {
+        Some(iid) => {
+            let i = db::get_identity(&conn, iid)?;
+            if i.account_id != acc.id {
+                return Err("Diese Absenderadresse gehört zu einem anderen Konto.".into());
+            }
+            smtp::Sender { name: i.display_name, email: i.email }
+        }
+        None => smtp::Sender { name: acc.display_name.clone(), email: acc.email.clone() },
+    };
+    Ok((acc, sender))
+}
+
 #[tauri::command]
-async fn send_mail(state: State<'_, AppState>, mail: smtp::Outgoing) -> R<()> {
+async fn send_mail(state: State<'_, AppState>, mail: smtp::Outgoing, discard_draft_from: Vec<i64>) -> R<()> {
     let db = state.db.clone();
     blocking(move || {
-        let conn = db.conn()?;
-        let acc = db::get_account(&conn, mail.account_id)?;
-        drop(conn);
-        let pw = secrets::get_password(acc.id)?;
-        let built = smtp::build(&acc, &mail)?;
-        smtp::send(&acc, &pw, &built.message)?;
+        let (acc, sender) = sender_for(&db, &mail)?;
+        let cred = imap_sync::credentials(&acc)?;
+        let built = smtp::build(&sender, &mail, false)?;
+        smtp::send(&acc, &cred, &built.message)?;
         let now = chrono::Utc::now().timestamp();
         let conn = db.conn()?;
         for r in &built.recipients {
@@ -160,27 +270,83 @@ async fn send_mail(state: State<'_, AppState>, mail: smtp::Outgoing) -> R<()> {
             db::remember_contact(&conn, &r.email.to_string(), &name, true, now)?;
         }
         drop(conn);
-        // Ablage in "Gesendet" darf das Senden nicht als fehlgeschlagen melden.
+        // Ablage in "Gesendet" und Aufräumen der Entwürfe dürfen das Senden nicht als fehlgeschlagen melden.
         let _ = imap_sync::append_sent(&db, acc.id, &built.raw);
+        if let Some(id) = &mail.message_id {
+            for account_id in discard_draft_from {
+                let _ = imap_sync::discard_draft(&db, account_id, id);
+            }
+        }
         Ok(())
     })
     .await
 }
+
+/// Speichert den Entwurf im Entwürfe-Ordner am Server (ersetzt die vorherige Fassung).
+#[tauri::command]
+async fn save_draft(state: State<'_, AppState>, mail: smtp::Outgoing) -> R<()> {
+    let db = state.db.clone();
+    blocking(move || {
+        let id = mail.message_id.clone().ok_or("Entwurf ohne Kennung")?;
+        let (_, sender) = sender_for(&db, &mail)?;
+        let built = smtp::build(&sender, &mail, true)?;
+        imap_sync::save_draft(&db, mail.account_id, &built.raw, &id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn discard_draft(state: State<'_, AppState>, account_id: i64, message_id: String) -> R<()> {
+    let db = state.db.clone();
+    blocking(move || imap_sync::discard_draft(&db, account_id, &message_id)).await
+}
+
+// ---------- Kontakte ----------
 
 #[tauri::command]
 fn search_contacts(state: State<AppState>, query: String) -> R<Vec<Contact>> {
     db::search_contacts(&state.db.conn()?, query.trim(), 8)
 }
 
+/// Speichert einen Kontakt. Ist ein Google-Konto verbunden, auch in Google Kontakte.
 #[tauri::command]
-fn save_contact(state: State<AppState>, email: String, name: String) -> R<()> {
-    db::save_contact(&state.db.conn()?, &email, &name, "saved")
+async fn save_contact(state: State<'_, AppState>, email: String, name: String) -> R<String> {
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.conn()?;
+        let google_acc = db::list_accounts(&conn)?.into_iter().find(|a| a.auth_type == "oauth");
+        drop(conn);
+        let mut source = "saved";
+        if let Some(acc) = google_acc {
+            let refresh = secrets::get_password(acc.id)?;
+            let token = google::access_token(acc.id, &refresh)?;
+            google::create_contact(&token, &email, &name)?;
+            source = "google";
+        }
+        db::save_contact(&db.conn()?, &email, &name, source)?;
+        Ok(source.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 fn contact_source(state: State<AppState>, email: String) -> R<Option<String>> {
     db::contact_source(&state.db.conn()?, &email)
 }
+
+fn sync_google_contacts(db: &Db, acc: &Account) -> R<()> {
+    let refresh = secrets::get_password(acc.id)?;
+    let token = google::access_token(acc.id, &refresh)?;
+    let list = google::fetch_contacts(&token)?;
+    let conn = db.conn()?;
+    conn.execute_batch("BEGIN").map_err(|e| e.to_string())?;
+    for (email, name) in list {
+        db::save_contact(&conn, &email, &name, "google")?;
+    }
+    conn.execute_batch("COMMIT").map_err(|e| e.to_string())
+}
+
+// ---------- Abgleich ----------
 
 #[tauri::command]
 fn is_syncing(state: State<AppState>) -> bool {
@@ -208,7 +374,15 @@ fn sync_now(app: AppHandle, state: State<AppState>) -> R<bool> {
                     let notify = || {
                         let _ = app.emit("mail-changed", ());
                     };
-                    let res = imap_sync::sync_account(&db, a.id, &notify);
+                    let mut res = imap_sync::sync_account(&db, a.id, &notify);
+                    if a.auth_type == "oauth" {
+                        if let Err(e) = sync_google_contacts(&db, &a) {
+                            res = Err(match res {
+                                Ok(()) => format!("Google Kontakte: {e}"),
+                                Err(prev) => format!("{prev}; Google Kontakte: {e}"),
+                            });
+                        }
+                    }
                     if let Ok(c) = db.conn() {
                         let _ = db::set_account_error(&c, a.id, res.as_ref().err().map(|s| s.as_str()));
                     }
@@ -229,6 +403,8 @@ fn sync_now(app: AppHandle, state: State<AppState>) -> R<bool> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -239,17 +415,24 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             list_accounts,
             save_account,
+            google_available,
+            google_sign_in,
             update_signature,
             delete_account,
+            list_identities,
             list_folders,
             list_messages,
             search,
+            deleted_count,
             get_message,
             set_seen,
             move_messages,
             delete_messages,
+            restore_messages,
             create_folder,
             send_mail,
+            save_draft,
+            discard_draft,
             search_contacts,
             save_contact,
             contact_source,

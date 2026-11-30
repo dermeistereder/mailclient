@@ -117,9 +117,35 @@ fn migrate(conn: &Connection) -> DbResult<()> {
             times_used INTEGER NOT NULL DEFAULT 0,
             last_used INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS identities (
+            id INTEGER PRIMARY KEY,
+            account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+            email TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            signature TEXT NOT NULL DEFAULT '',
+            sort INTEGER NOT NULL DEFAULT 0
+        );
         "#,
     )
-    .map_err(e)
+    .map_err(e)?;
+    // Spalten, die nach Version 0.1 dazugekommen sind
+    add_column(conn, "accounts", "auth_type", "TEXT NOT NULL DEFAULT 'password'")?;
+    // hidden: 0 = sichtbar, 1 = im App-Papierkorb, 2 = aus der App entfernt (bleibt am Server)
+    add_column(conn, "messages", "hidden", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "messages", "bcc_text", "TEXT NOT NULL DEFAULT ''")?;
+    Ok(())
+}
+
+fn add_column(conn: &Connection, table: &str, col: &str, def: &str) -> DbResult<()> {
+    let exists: bool = conn
+        .prepare(&format!("SELECT 1 FROM pragma_table_info('{table}') WHERE name = ?1"))
+        .map_err(e)?
+        .exists([col])
+        .map_err(e)?;
+    if !exists {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {col} {def}")).map_err(e)?;
+    }
+    Ok(())
 }
 
 // ---------- Konten ----------
@@ -142,6 +168,13 @@ pub struct Account {
     pub signature: String,
     pub sort: i64,
     pub last_error: Option<String>,
+    /// "password" oder "oauth" (Anmeldung über Google)
+    #[serde(default = "default_auth")]
+    pub auth_type: String,
+}
+
+fn default_auth() -> String {
+    "password".into()
 }
 
 fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
@@ -161,6 +194,7 @@ fn account_from_row(r: &Row) -> rusqlite::Result<Account> {
         signature: r.get("signature")?,
         sort: r.get("sort")?,
         last_error: r.get("last_error")?,
+        auth_type: r.get("auth_type")?,
     })
 }
 
@@ -181,11 +215,11 @@ pub fn save_account(conn: &Connection, a: &Account) -> DbResult<i64> {
     if a.id > 0 {
         conn.execute(
             "UPDATE accounts SET name=?1, email=?2, display_name=?3, color=?4, imap_host=?5, imap_port=?6,
-             imap_security=?7, smtp_host=?8, smtp_port=?9, smtp_security=?10, username=?11, signature=?12
+             imap_security=?7, smtp_host=?8, smtp_port=?9, smtp_security=?10, username=?11, signature=?12, auth_type=?14
              WHERE id=?13",
             params![
                 a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
-                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, a.id
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, a.id, a.auth_type
             ],
         )
         .map_err(e)?;
@@ -196,11 +230,11 @@ pub fn save_account(conn: &Connection, a: &Account) -> DbResult<i64> {
             .map_err(e)?;
         conn.execute(
             "INSERT INTO accounts (name, email, display_name, color, imap_host, imap_port, imap_security,
-             smtp_host, smtp_port, smtp_security, username, signature, sort)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+             smtp_host, smtp_port, smtp_security, username, signature, sort, auth_type)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 a.name, a.email, a.display_name, a.color, a.imap_host, a.imap_port, a.imap_security,
-                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, sort
+                a.smtp_host, a.smtp_port, a.smtp_security, a.username, a.signature, sort, a.auth_type
             ],
         )
         .map_err(e)?;
@@ -238,7 +272,7 @@ pub fn list_folders(conn: &Connection) -> DbResult<Vec<Folder>> {
     let mut st = conn
         .prepare(
             "SELECT f.id, f.account_id, f.path, f.name, f.role, f.selectable, f.delimiter,
-                    (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.seen = 0) AS unread
+                    (SELECT COUNT(*) FROM messages m WHERE m.folder_id = f.id AND m.seen = 0 AND m.hidden = 0) AS unread
              FROM folders f ORDER BY f.account_id, f.path COLLATE NOCASE",
         )
         .map_err(e)?;
@@ -370,6 +404,7 @@ pub struct NewMessage {
     pub from_addr: String,
     pub to_text: String,
     pub cc_text: String,
+    pub bcc_text: String,
     pub date: i64,
     pub seen: bool,
     pub flagged: bool,
@@ -383,12 +418,12 @@ pub struct NewMessage {
 pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<()> {
     conn.execute(
         "INSERT OR IGNORE INTO messages (account_id, folder_id, uid, message_id, subject, from_name, from_addr,
-            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         params![
             account_id, folder_id, m.uid, m.message_id, m.subject, m.from_name, m.from_addr, m.to_text,
             m.cc_text, m.date, m.seen as i64, m.flagged as i64, m.preview, m.body_text, m.body_html,
-            m.has_attachments as i64, m.body_loaded as i64
+            m.has_attachments as i64, m.body_loaded as i64, m.bcc_text
         ],
     )
     .map_err(e)?;
@@ -424,6 +459,29 @@ pub fn set_flags(conn: &Connection, id: i64, seen: bool, flagged: bool) -> DbRes
     )
     .map_err(e)?;
     Ok(())
+}
+
+/// Löschen nur in der App: beim ersten Mal in den App-Papierkorb, aus diesem ganz ausblenden.
+pub fn hide_messages(conn: &Connection, ids: &[i64]) -> DbResult<()> {
+    for id in ids {
+        conn.execute(
+            "UPDATE messages SET hidden = CASE WHEN hidden = 0 THEN 1 ELSE 2 END WHERE id = ?1",
+            [id],
+        )
+        .map_err(e)?;
+    }
+    Ok(())
+}
+
+pub fn restore_messages(conn: &Connection, ids: &[i64]) -> DbResult<()> {
+    for id in ids {
+        conn.execute("UPDATE messages SET hidden = 0 WHERE id = ?1", [id]).map_err(e)?;
+    }
+    Ok(())
+}
+
+pub fn deleted_count(conn: &Connection) -> DbResult<i64> {
+    conn.query_row("SELECT COUNT(*) FROM messages WHERE hidden = 1", [], |r| r.get(0)).map_err(e)
 }
 
 pub fn delete_message_row(conn: &Connection, id: i64) -> DbResult<()> {
@@ -475,19 +533,22 @@ pub enum Scope {
     /// Ein Ordnertyp über alle Konten, z. B. alle "Gesendet"-Ordner.
     Role { role: String },
     Folder { folder_id: i64 },
+    /// Der App-eigene Papierkorb: lokal gelöschte Mails (am Server unverändert).
+    Deleted,
 }
 
 pub fn list_messages(conn: &Connection, scope: &Scope, limit: i64, offset: i64) -> DbResult<Vec<MessageSummary>> {
     let (filter, arg): (&str, rusqlite::types::Value) = match scope {
         Scope::Unified => (
-            "m.folder_id IN (SELECT id FROM folders WHERE role = 'inbox')",
+            "m.hidden = 0 AND m.folder_id IN (SELECT id FROM folders WHERE role = 'inbox')",
             rusqlite::types::Value::Null,
         ),
         Scope::Role { role } => (
-            "m.folder_id IN (SELECT id FROM folders WHERE role = ?3)",
+            "m.hidden = 0 AND m.folder_id IN (SELECT id FROM folders WHERE role = ?3)",
             role.clone().into(),
         ),
-        Scope::Folder { folder_id } => ("m.folder_id = ?3", (*folder_id).into()),
+        Scope::Folder { folder_id } => ("m.hidden = 0 AND m.folder_id = ?3", (*folder_id).into()),
+        Scope::Deleted => ("m.hidden = 1", rusqlite::types::Value::Null),
     };
     let sql = format!(
         "SELECT {SUMMARY_COLS} FROM messages m WHERE {filter} AND (?3 IS NULL OR 1=1)
@@ -515,7 +576,7 @@ pub fn search(conn: &Connection, query: &str, limit: i64) -> DbResult<Vec<Messag
     let fts = terms.join(" AND ");
     let sql = format!(
         "SELECT {SUMMARY_COLS} FROM messages_fts f JOIN messages m ON m.id = f.rowid
-         WHERE messages_fts MATCH ?1 ORDER BY m.date DESC LIMIT ?2"
+         WHERE messages_fts MATCH ?1 AND m.hidden = 0 ORDER BY m.date DESC LIMIT ?2"
     );
     let mut st = conn.prepare(&sql).map_err(e)?;
     let rows = st.query_map(params![fts, limit], summary_from_row).map_err(e)?;
@@ -535,6 +596,8 @@ pub struct MessageDetail {
     pub from_addr: String,
     pub to_text: String,
     pub cc_text: String,
+    pub bcc_text: String,
+    pub hidden: i64,
     pub date: i64,
     pub seen: bool,
     pub flagged: bool,
@@ -548,7 +611,7 @@ pub struct MessageDetail {
 pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
     conn.query_row(
         "SELECT id, account_id, folder_id, uid, message_id, subject, from_name, from_addr, to_text, cc_text,
-                date, seen, flagged, body_text, body_html, has_attachments, body_loaded
+                date, seen, flagged, body_text, body_html, has_attachments, body_loaded, bcc_text, hidden
          FROM messages WHERE id = ?1",
         [id],
         |r| {
@@ -563,6 +626,8 @@ pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
                 from_addr: r.get(7)?,
                 to_text: r.get(8)?,
                 cc_text: r.get(9)?,
+                bcc_text: r.get(17)?,
+                hidden: r.get(18)?,
                 date: r.get(10)?,
                 seen: r.get::<_, i64>(11)? != 0,
                 flagged: r.get::<_, i64>(12)? != 0,
@@ -575,6 +640,80 @@ pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
         },
     )
     .map_err(|_| "Nachricht nicht gefunden".to_string())
+}
+
+// ---------- Identitäten (zusätzliche Absenderadressen eines Kontos) ----------
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub id: i64,
+    pub account_id: i64,
+    pub email: String,
+    pub display_name: String,
+    pub signature: String,
+    pub sort: i64,
+}
+
+pub fn list_identities(conn: &Connection) -> DbResult<Vec<Identity>> {
+    let mut st = conn
+        .prepare("SELECT id, account_id, email, display_name, signature, sort FROM identities ORDER BY account_id, sort, id")
+        .map_err(e)?;
+    let rows = st
+        .query_map([], |r| {
+            Ok(Identity {
+                id: r.get(0)?,
+                account_id: r.get(1)?,
+                email: r.get(2)?,
+                display_name: r.get(3)?,
+                signature: r.get(4)?,
+                sort: r.get(5)?,
+            })
+        })
+        .map_err(e)?;
+    rows.collect::<Result<_, _>>().map_err(e)
+}
+
+pub fn get_identity(conn: &Connection, id: i64) -> DbResult<Identity> {
+    list_identities(conn)?
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| "Identität nicht gefunden".to_string())
+}
+
+/// Speichert die Identitäten eines Kontos (ersetzt die bisherigen).
+pub fn replace_identities(conn: &Connection, account_id: i64, list: &[Identity]) -> DbResult<()> {
+    let keep: Vec<String> = list.iter().filter(|i| i.id > 0).map(|i| i.id.to_string()).collect();
+    let sql = if keep.is_empty() {
+        "DELETE FROM identities WHERE account_id = ?1".to_string()
+    } else {
+        format!("DELETE FROM identities WHERE account_id = ?1 AND id NOT IN ({})", keep.join(","))
+    };
+    conn.execute(&sql, [account_id]).map_err(e)?;
+    for (n, i) in list.iter().enumerate() {
+        if i.email.trim().is_empty() {
+            continue;
+        }
+        if i.id > 0 {
+            conn.execute(
+                "UPDATE identities SET email=?1, display_name=?2, signature=?3, sort=?4 WHERE id=?5 AND account_id=?6",
+                params![i.email.trim(), i.display_name, i.signature, n as i64, i.id, account_id],
+            )
+            .map_err(e)?;
+        } else {
+            conn.execute(
+                "INSERT INTO identities (account_id, email, display_name, signature, sort) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![account_id, i.email.trim(), i.display_name, i.signature, n as i64],
+            )
+            .map_err(e)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn set_identity_signature(conn: &Connection, id: i64, signature: &str) -> DbResult<()> {
+    conn.execute("UPDATE identities SET signature = ?1 WHERE id = ?2", params![signature, id]).map_err(e)?;
+    Ok(())
 }
 
 // ---------- Kontakte ----------
@@ -646,7 +785,7 @@ mod tests {
             id: 0, name: name.into(), email: format!("{name}@x.at"), display_name: String::new(),
             color: "#000".into(), imap_host: "h".into(), imap_port: 993, imap_security: "ssl".into(),
             smtp_host: "h".into(), smtp_port: 465, smtp_security: "ssl".into(), username: "u".into(),
-            signature: String::new(), sort: 0, last_error: None,
+            signature: String::new(), sort: 0, last_error: None, auth_type: "password".into(),
         };
         let a1 = save_account(&conn, &acc("a")).unwrap();
         let a2 = save_account(&conn, &acc("b")).unwrap();
@@ -654,7 +793,7 @@ mod tests {
         let f2 = upsert_folder(&conn, a2, "INBOX", "Posteingang", Some("/"), Some("inbox"), true).unwrap();
         let msg = |uid: u32, subject: &str| NewMessage {
             uid, message_id: None, subject: subject.into(), from_name: String::new(), from_addr: String::new(),
-            to_text: String::new(), cc_text: String::new(), date: uid as i64, seen: false, flagged: false,
+            to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: uid as i64, seen: false, flagged: false,
             preview: String::new(), body_text: format!("Text zu {subject}"), body_html: None,
             has_attachments: false, body_loaded: true,
         };
@@ -684,6 +823,30 @@ mod tests {
         let b = list_messages(&conn, &Scope::Folder { folder_id: f2 }, 50, 0).unwrap();
         assert_eq!(b.len(), 1);
         assert_eq!(b[0].subject, "Angebot Konto B");
+    }
+
+    #[test]
+    fn local_delete_hides_but_keeps_row() {
+        let (conn, _, f1, _) = test_db();
+        let id = list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap()[0].id;
+        hide_messages(&conn, &[id]).unwrap();
+        assert!(list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap().is_empty());
+        assert_eq!(list_messages(&conn, &Scope::Deleted, 50, 0).unwrap().len(), 1);
+        assert_eq!(search(&conn, "rechnung", 50).unwrap().len(), 0);
+        restore_messages(&conn, &[id]).unwrap();
+        assert_eq!(list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap().len(), 1);
+        hide_messages(&conn, &[id]).unwrap();
+        hide_messages(&conn, &[id]).unwrap();
+        assert!(list_messages(&conn, &Scope::Deleted, 50, 0).unwrap().is_empty());
+        // Die Zeile bleibt, damit der Abgleich die Mail nicht neu lädt.
+        assert_eq!(get_message(&conn, id).unwrap().hidden, 2);
+    }
+
+    #[test]
+    fn migration_is_repeatable() {
+        let (conn, ..) = test_db();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
     }
 
     #[test]

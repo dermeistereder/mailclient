@@ -1,7 +1,8 @@
 //! Zerlegt rohe Mails (RFC 5322) in die Felder, die wir speichern und anzeigen.
 
 use crate::db::NewMessage;
-use mail_parser::{Address, MessageParser};
+use base64::Engine;
+use mail_parser::{Address, MessageParser, MimeHeaders};
 
 pub struct Addr {
     pub name: String,
@@ -73,6 +74,7 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
                 from_addr: String::new(),
                 to_text: String::new(),
                 cc_text: String::new(),
+                bcc_text: String::new(),
                 date: fallback_date,
                 seen,
                 flagged,
@@ -96,10 +98,11 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
         String::new()
     };
     let body_html = if full && m.html_body_count() > 0 {
-        m.body_html(0).map(|s| s.to_string())
+        m.body_html(0).map(|s| inline_cid_images(&m, &s))
     } else {
         None
     };
+    let bcc = addrs(m.bcc());
     let date = m.date().map(|d| d.to_timestamp()).unwrap_or(fallback_date);
     let first = from.first();
     Parsed {
@@ -111,6 +114,7 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
             from_addr: first.map(|a| a.email.clone()).unwrap_or_default(),
             to_text: format_addrs(&to),
             cc_text: format_addrs(&cc),
+            bcc_text: format_addrs(&bcc),
             date,
             seen,
             flagged,
@@ -126,6 +130,31 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
     }
 }
 
+/// Eingebettete Bilder (z. B. Logos in Signaturen) werden als "cid:" referenziert.
+/// Damit sie ohne Nachladen angezeigt werden, kommen sie direkt als data:-Adresse in das HTML.
+fn inline_cid_images(m: &mail_parser::Message, html: &str) -> String {
+    if !html.contains("cid:") {
+        return html.to_string();
+    }
+    let mut out = html.to_string();
+    for part in m.parts.iter() {
+        let Some(cid) = part.content_id() else { continue };
+        let Some(ct) = part.content_type() else { continue };
+        if !ct.ctype().eq_ignore_ascii_case("image") {
+            continue;
+        }
+        let data = part.contents();
+        if data.len() > 2 * 1024 * 1024 {
+            continue;
+        }
+        let cid = cid.trim_matches(|c| c == '<' || c == '>');
+        let mime = format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("png"));
+        let uri = format!("data:{};base64,{}", mime, base64::engine::general_purpose::STANDARD.encode(data));
+        out = out.replace(&format!("cid:{cid}"), &uri);
+    }
+    out
+}
+
 /// HTML-Mails werden bereinigt: keine Skripte, keine Formulare, und externe Bilder
 /// (oft Tracking-Pixel) werden blockiert, solange man sie nicht ausdrücklich lädt.
 pub fn sanitize_html(html: &str, allow_remote: bool) -> (String, bool) {
@@ -134,7 +163,7 @@ pub fn sanitize_html(html: &str, allow_remote: bool) -> (String, bool) {
     let blocked = Arc::new(AtomicBool::new(false));
     let flag = blocked.clone();
     let mut b = ammonia::Builder::default();
-    b.add_generic_attributes(["style", "align", "valign", "width", "height", "bgcolor", "border", "color"])
+    b.add_generic_attributes(["style", "align", "valign", "width", "height", "bgcolor", "border", "color", "class"])
         .add_tags(["center", "font"])
         .add_tag_attributes("font", ["face", "size", "color"])
         .add_tag_attributes("td", ["colspan", "rowspan", "nowrap"])
