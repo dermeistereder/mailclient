@@ -45,10 +45,10 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 ## Neue Version veröffentlichen
 
 1. Versionsnummer in `package.json`, `src-tauri/Cargo.toml` und `src-tauri/tauri.conf.json` erhöhen.
-2. Einen Tag setzen und hochladen, z. B. `git tag v0.2.1` und `git push origin v0.2.1`.
-3. GitHub Actions baut den Installer und veröffentlicht ihn auf der Download-Seite. Alle Installationen bieten das Update an.
+2. Den Stand auf den Zweig `release` schieben: `git push origin main:release`.
+3. GitHub Actions baut den Installer, legt die Versionsmarke (z. B. `v0.2.1`) an und veröffentlicht ihn auf der Download-Seite. Alle Installationen bieten das Update an.
 
-Ein Push auf `main` ohne Tag baut nur einen Test-Installer (unter Actions → Artifacts).
+Ein Push auf `main` baut nur einen Test-Installer (unter Actions → Artifacts).
 
 Im Repository müssen unter **Settings → Secrets and variables → Actions** hinterlegt sein:
 
@@ -59,6 +59,8 @@ Im Repository müssen unter **Settings → Secrets and variables → Actions** h
 | `GOOGLE_CLIENT_SECRET` | Client-Secret aus der Google Cloud Console |
 
 Ohne die Google-Einträge funktioniert alles außer der Anmeldung über Google.
+
+Datenschutzerklärung: [PRIVACY.md](PRIVACY.md)
 
 ## Aufbau
 
