@@ -112,7 +112,7 @@ pub fn sign_in(open_browser: impl Fn(&str) -> Result<(), String>) -> Result<Sign
         .collect();
     let ok = query.get("state") == Some(&state) && query.contains_key("code");
     let page = if ok {
-        "<h2>Fertig.</h2><p>Du kannst dieses Fenster schließen und zur Mail-App zurückkehren.</p>"
+        "<h2>Fertig.</h2><p>Du kannst dieses Fenster schließen und zu MeisterMail zurückkehren.</p>"
     } else {
         "<h2>Die Anmeldung wurde abgebrochen.</h2><p>Du kannst dieses Fenster schließen.</p>"
     };

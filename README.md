@@ -1,4 +1,4 @@
-# Mail
+# MeisterMail
 
 Ein schlanker Mail-Client für Windows mit gemeinsamem Posteingang für alle Konten,
 Suche über alle Postfächer und Signaturen pro Absenderadresse. Optisch an Apple Mail angelehnt.

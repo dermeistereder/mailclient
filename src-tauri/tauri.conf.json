@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Mail",
+  "productName": "MeisterMail",
   "version": "0.2.0",
   "identifier": "at.meistereder.mail",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Mail",
+        "title": "MeisterMail",
         "width": 1320,
         "height": 820,
         "minWidth": 900,
