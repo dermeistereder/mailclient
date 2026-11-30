@@ -132,3 +132,32 @@ export function newMessageId(email: string): string {
   const rnd = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
   return `<${rnd}@${domain}>`;
 }
+
+// ---------- Adressen ----------
+
+/** "Name <adresse>", Namen mit Komma usw. in Anführungszeichen (sonst zerfällt die Empfängerliste). */
+export function formatAddress(name: string, email: string): string {
+  const n = name.trim();
+  if (!n) return email;
+  if (/[,;<>@"()]/.test(n)) return `"${n.replace(/"/g, "'")}" <${email}>`;
+  return `${n} <${email}>`;
+}
+
+/** Zerlegt das Empfängerfeld in fertige Einträge und den gerade getippten Rest.
+ *  Kommas in Anführungszeichen oder <...> trennen nicht. */
+export function splitRecipients(value: string): { done: string[]; last: string } {
+  const parts: string[] = [];
+  let cur = "";
+  let quoted = false;
+  let angle = 0;
+  for (const c of value) {
+    if (c === '"') quoted = !quoted;
+    else if (c === "<" && !quoted) angle++;
+    else if (c === ">" && !quoted) angle = Math.max(0, angle - 1);
+    if ((c === "," || c === ";") && !quoted && angle === 0) {
+      parts.push(cur.trim());
+      cur = "";
+    } else cur += c;
+  }
+  return { done: parts.filter(Boolean), last: cur.trim() };
+}

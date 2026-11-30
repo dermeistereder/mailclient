@@ -7,7 +7,7 @@ import { Reader } from "./components/Reader";
 import { Compose } from "./components/Compose";
 import { AccountDialog } from "./components/AccountDialog";
 import { Icon } from "./components/Icon";
-import { ROLE_NAMES, parseDraft, quoteFor } from "./util";
+import { ROLE_NAMES, formatAddress, parseDraft, quoteFor, splitRecipients } from "./util";
 import { Splitter, useStoredWidth } from "./components/Splitter";
 import { MultiPanel } from "./components/MultiPanel";
 
@@ -327,12 +327,11 @@ export default function App() {
     if (!detail) return;
     const acc = accountById.get(detail.accountId);
     const own = (acc?.email ?? "").toLowerCase();
-    const from = detail.fromName ? `${detail.fromName} <${detail.fromAddr}>` : detail.fromAddr;
+    const from = formatAddress(detail.fromName, detail.fromAddr);
     let cc = "";
     if (all) {
-      cc = [detail.toText, detail.ccText]
-        .join(", ")
-        .split(",")
+      const all = splitRecipients([detail.toText, detail.ccText].join(", "));
+      cc = [...all.done, all.last]
         .map((s) => s.trim())
         .filter((s) => s && !s.toLowerCase().includes(own) && !s.toLowerCase().includes(detail.fromAddr.toLowerCase()))
         .join(", ");

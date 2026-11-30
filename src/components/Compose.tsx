@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { ComposeInit, Contact, LocalFile, Outgoing, Sender } from "../types";
-import { composeBody, composeHtml, initials, newMessageId, signatureHtml } from "../util";
+import { composeBody, composeHtml, formatAddress, initials, newMessageId, signatureHtml, splitRecipients } from "../util";
 import { Icon } from "./Icon";
 import { SignatureEditor } from "./SignatureEditor";
 import { fileBadge, formatSize } from "./Attachments";
@@ -24,8 +24,7 @@ function RecipientField(props: { id: string; label: string; value: string; onCha
   const [suggest, setSuggest] = useState<Contact[]>([]);
   const [active, setActive] = useState(0);
   const [focused, setFocused] = useState(false);
-  const parts = props.value.split(",");
-  const last = parts[parts.length - 1].trim();
+  const { done, last } = splitRecipients(props.value);
 
   useEffect(() => {
     if (!focused || last.length < 1 || last.includes("<")) {
@@ -48,9 +47,7 @@ function RecipientField(props: { id: string; label: string; value: string; onCha
   }, [last, focused]);
 
   const pick = (c: Contact) => {
-    const keep = parts.slice(0, -1).map((x) => x.trim()).filter(Boolean);
-    keep.push(c.name ? `${c.name} <${c.email}>` : c.email);
-    props.onChange(keep.join(", ") + ", ");
+    props.onChange([...done, formatAddress(c.name, c.email)].join(", ") + ", ");
     setSuggest([]);
   };
 

@@ -27,6 +27,9 @@ pub fn format_addrs(list: &[Addr]) -> String {
         .map(|a| {
             if a.name.is_empty() {
                 a.email.clone()
+            } else if a.name.contains(|c| ",;<>@\"()".contains(c)) {
+                // Namen mit Komma usw. in Anführungszeichen, sonst zerfällt die Liste beim Antworten
+                format!("\"{}\" <{}>", a.name.replace('"', "'"), a.email)
             } else {
                 format!("{} <{}>", a.name, a.email)
             }
