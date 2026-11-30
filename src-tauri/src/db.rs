@@ -467,7 +467,8 @@ fn summary_from_row(r: &Row) -> rusqlite::Result<MessageSummary> {
 }
 
 #[derive(Deserialize, Debug)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+// rename_all_fields: Die Oberfläche schickt "folderId", nicht "folder_id".
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Scope {
     /// Gemeinsamer Posteingang: die Eingangsordner aller Konten.
     Unified,
@@ -632,4 +633,63 @@ pub fn contact_source(conn: &Connection, email: &str) -> DbResult<Option<String>
     conn.query_row("SELECT source FROM contacts WHERE email = ?1", [email], |r| r.get(0))
         .optional()
         .map_err(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_db() -> (Connection, i64, i64, i64) {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        let acc = |name: &str| Account {
+            id: 0, name: name.into(), email: format!("{name}@x.at"), display_name: String::new(),
+            color: "#000".into(), imap_host: "h".into(), imap_port: 993, imap_security: "ssl".into(),
+            smtp_host: "h".into(), smtp_port: 465, smtp_security: "ssl".into(), username: "u".into(),
+            signature: String::new(), sort: 0, last_error: None,
+        };
+        let a1 = save_account(&conn, &acc("a")).unwrap();
+        let a2 = save_account(&conn, &acc("b")).unwrap();
+        let f1 = upsert_folder(&conn, a1, "INBOX", "Posteingang", Some("/"), Some("inbox"), true).unwrap();
+        let f2 = upsert_folder(&conn, a2, "INBOX", "Posteingang", Some("/"), Some("inbox"), true).unwrap();
+        let msg = |uid: u32, subject: &str| NewMessage {
+            uid, message_id: None, subject: subject.into(), from_name: String::new(), from_addr: String::new(),
+            to_text: String::new(), cc_text: String::new(), date: uid as i64, seen: false, flagged: false,
+            preview: String::new(), body_text: format!("Text zu {subject}"), body_html: None,
+            has_attachments: false, body_loaded: true,
+        };
+        insert_message(&conn, a1, f1, &msg(1, "Rechnung Konto A")).unwrap();
+        insert_message(&conn, a2, f2, &msg(2, "Angebot Konto B")).unwrap();
+        (conn, a1, f1, f2)
+    }
+
+    #[test]
+    fn scope_from_frontend_json() {
+        let s: Scope = serde_json::from_str(r#"{"kind":"folder","folderId":7}"#).unwrap();
+        assert!(matches!(s, Scope::Folder { folder_id: 7 }));
+        let s: Scope = serde_json::from_str(r#"{"kind":"role","role":"sent"}"#).unwrap();
+        assert!(matches!(s, Scope::Role { .. }));
+        let s: Scope = serde_json::from_str(r#"{"kind":"unified"}"#).unwrap();
+        assert!(matches!(s, Scope::Unified));
+    }
+
+    #[test]
+    fn each_account_shows_its_own_mails() {
+        let (conn, _, f1, f2) = test_db();
+        let all = list_messages(&conn, &Scope::Unified, 50, 0).unwrap();
+        assert_eq!(all.len(), 2);
+        let a = list_messages(&conn, &Scope::Folder { folder_id: f1 }, 50, 0).unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].subject, "Rechnung Konto A");
+        let b = list_messages(&conn, &Scope::Folder { folder_id: f2 }, 50, 0).unwrap();
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].subject, "Angebot Konto B");
+    }
+
+    #[test]
+    fn search_finds_across_accounts() {
+        let (conn, ..) = test_db();
+        assert_eq!(search(&conn, "rech", 50).unwrap().len(), 1);
+        assert_eq!(search(&conn, "konto", 50).unwrap().len(), 2);
+    }
 }

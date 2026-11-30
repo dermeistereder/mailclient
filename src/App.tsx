@@ -48,10 +48,17 @@ export default function App() {
 
   const loadList = useCallback(async () => {
     const q = query.trim();
-    const list = q ? await api.search(q) : await api.listMessages(scope, listLimit.current, 0);
-    setMessages(list);
-    setHasMore(!q && list.length >= listLimit.current);
-  }, [query, scope]);
+    try {
+      const list = q ? await api.search(q) : await api.listMessages(scope, listLimit.current, 0);
+      setMessages(list);
+      setHasMore(!q && list.length >= listLimit.current);
+    } catch (e) {
+      // Fehler nicht verschlucken: lieber eine leere Liste mit Meldung als die alte Liste.
+      setMessages([]);
+      setHasMore(false);
+      flash(`Liste konnte nicht geladen werden: ${e}`);
+    }
+  }, [query, scope, flash]);
 
   const refresh = useCallback(async () => {
     await Promise.all([loadMeta(), loadList()]);
