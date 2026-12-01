@@ -163,6 +163,12 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
     e.preventDefault();
     const start = { x: e.clientX, y: e.clientY, w: size.w, h: size.h };
     let latest = size;
+    const target = e.currentTarget as HTMLElement;
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {
+      /* nicht unterstützt */
+    }
     const move = (ev: PointerEvent) => {
       const w = dir === "y" ? start.w : Math.min(window.innerWidth - 32, Math.max(480, start.w + (ev.clientX - start.x) * 2));
       const h = dir === "x" ? start.h : Math.min(window.innerHeight - 32, Math.max(420, start.h + (ev.clientY - start.y) * 2));
@@ -172,7 +178,14 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
     const up = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("blur", up);
       document.body.classList.remove("resizing");
+      try {
+        target.releasePointerCapture(e.pointerId);
+      } catch {
+        /* schon freigegeben */
+      }
       try {
         localStorage.setItem("composeSize", JSON.stringify(latest));
       } catch {
@@ -182,6 +195,8 @@ export function Compose({ init, senders, onClose, onSent, onSignatureSaved, onDr
     document.body.classList.add("resizing");
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", up);
   };
   const [files, setFiles] = useState<LocalFile[]>([]);
   const [dropping, setDropping] = useState(false);

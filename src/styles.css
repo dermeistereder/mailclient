@@ -345,3 +345,20 @@ body.resizing iframe { pointer-events: none; }
 .rs-y { left: 0; right: 12px; bottom: -4px; height: 8px; cursor: ns-resize; }
 .rs-xy { right: -2px; bottom: -2px; width: 16px; height: 16px; cursor: nwse-resize;
   background: linear-gradient(135deg, transparent 50%, #c4c4cc 50%, #c4c4cc 60%, transparent 60%, transparent 72%, #c4c4cc 72%, #c4c4cc 82%, transparent 82%); }
+
+/* ---------- Emojis ---------- */
+.emoji-anchor { position: relative; display: inline-flex; }
+.emoji-icon { font-size: 15px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; width: 320px; background: #fff; border: 1px solid #d9d9de; border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.emoji-search { height: 32px; border: 1px solid #d9d9de; border-radius: 8px; padding: 0 10px; outline: none; }
+.emoji-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(31, 95, 204, 0.15); }
+.emoji-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line-soft); padding-bottom: 4px; }
+.emoji-tabs button { flex: 1; height: 30px; border: 0; background: transparent; border-radius: 6px; font-size: 16px; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-tabs button:hover { background: var(--hover); }
+.emoji-tabs button.on { background: var(--accent-soft); }
+.emoji-title { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 2px 4px; }
+.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; max-height: 216px; overflow-y: auto; }
+.emoji-btn { height: 34px; border: 0; background: transparent; border-radius: 6px; font-size: 20px; line-height: 1; font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif; }
+.emoji-btn:hover, .emoji-btn:focus-visible { background: var(--accent-soft); }
+.emoji-empty { grid-column: 1 / -1; padding: 12px; text-align: center; }
+.rich-toolbar { overflow: visible; }

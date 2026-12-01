@@ -19,7 +19,7 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Ordner:** Ordner und Unterordner pro Konto anlegen, Mails per Ziehen oder über „Verschieben nach …“ ablegen. Das passiert am Server, damit die Ordner auch im Webmail und am Handy gleich sind.
 - **Entwürfe am Server:** werden beim Schreiben automatisch im Entwürfe-Ordner des Kontos gespeichert und lassen sich auf anderen Geräten weiterschreiben (und umgekehrt). Nach dem Senden wird der Entwurf entfernt.
 - **Identitäten:** weitere Absenderadressen pro Konto (z. B. office@ neben der persönlichen Adresse), jede mit eigenem Absendernamen und eigener Signatur. Beim Antworten wird automatisch die Adresse gewählt, an die die Mail ging.
-- **Formatierung beim Schreiben:** Fett (Strg+B), Kursiv (Strg+I), Unterstrichen (Strg+U), Listen und Links (Strg+K). Eingefügtes aus Word oder Webseiten wird auf einfache Formatierung reduziert.
+- **Formatierung beim Schreiben:** Fett (Strg+B), Kursiv (Strg+I), Unterstrichen (Strg+U), Listen, Links (Strg+K) und Emojis (mit Suche auf Deutsch und zuletzt verwendeten). Eingefügtes aus Word oder Webseiten wird auf einfache Formatierung reduziert.
 - **Verfassen-Fenster:** an Rand und Ecke in der Größe veränderbar, maximierbar (auch per Doppelklick auf die Titelzeile), die Größe wird gemerkt.
 - **Signaturen mit Bildern und HTML:** Editor mit fett, kursiv, Link und Bild, umschaltbar auf HTML-Code. Mails werden als HTML mit zusätzlicher Textfassung verschickt, Bilder als eingebettete Anhänge.
 - **Verfassen:** An, Cc und Bcc mit Vorschlägen aus den Kontakten. Wechselt man den Absender, wird nur die Signatur getauscht, Text und Empfänger bleiben.

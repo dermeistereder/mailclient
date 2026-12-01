@@ -43,15 +43,31 @@ export function Splitter({ label, width, onChange }: { label: string; width: num
         const startW = width;
         setDragging(true);
         document.body.classList.add("resizing");
+        const target = e.currentTarget;
+        // Zeiger festhalten: auch beim Loslassen außerhalb des Fensters kommt das Ende an
+        try {
+          target.setPointerCapture(e.pointerId);
+        } catch {
+          /* nicht unterstützt */
+        }
         const move = (ev: PointerEvent) => onChange(startW + ev.clientX - startX);
         const up = () => {
           setDragging(false);
           document.body.classList.remove("resizing");
           window.removeEventListener("pointermove", move);
           window.removeEventListener("pointerup", up);
+          window.removeEventListener("pointercancel", up);
+          window.removeEventListener("blur", up);
+          try {
+            target.releasePointerCapture(e.pointerId);
+          } catch {
+            /* schon freigegeben */
+          }
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", up);
+        window.addEventListener("blur", up);
       }}
       onDoubleClick={() => onChange(-1)}
       onKeyDown={(e) => {

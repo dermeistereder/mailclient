@@ -1,6 +1,8 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import DOMPurify from "dompurify";
 import { Icon } from "./Icon";
+import { EmojiPicker } from "./EmojiPicker";
+import { rememberEmoji } from "../emojis";
 
 /** Erlaubt nur einfache Formatierung: fremde Schriften, Farben und Größen fallen weg. */
 export function cleanBodyHtml(html: string): string {
@@ -26,6 +28,38 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
   const el = useRef<HTMLDivElement>(null);
   const last = useRef<string | null>(null);
   const [active, setActive] = useState<Record<string, boolean>>({});
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const savedRange = useRef<Range | null>(null);
+
+  /** Cursorposition merken, bevor die Emoji-Suche den Fokus bekommt */
+  const saveSelection = () => {
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && el.current?.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+      savedRange.current = sel.getRangeAt(0).cloneRange();
+    }
+  };
+
+  const insertEmoji = (emoji: string) => {
+    const editor = el.current;
+    if (!editor) return;
+    editor.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      sel.removeAllRanges();
+      if (savedRange.current) sel.addRange(savedRange.current);
+      else {
+        // Kein Cursor im Text: ans Ende setzen
+        const r = document.createRange();
+        r.selectNodeContents(editor);
+        r.collapse(false);
+        sel.addRange(r);
+      }
+    }
+    document.execCommand("insertText", false, emoji);
+    saveSelection();
+    rememberEmoji(emoji);
+    emit();
+  };
 
   useImperativeHandle(ref, () => ({ focus: () => el.current?.focus() }));
 
@@ -97,6 +131,20 @@ export const RichEditor = forwardRef<RichEditorHandle, Props>(function RichEdito
         <span className="tb-sep" />
         {btn("link", "Link einfügen", "Link einfügen (Strg+K)", addLink, <Icon name="link" size={15} />)}
         {btn("clear", "Formatierung entfernen", "Formatierung entfernen", () => exec("removeFormat"), <Icon name="eraser" size={15} />)}
+        <span className="tb-sep" />
+        <span className="emoji-anchor">
+          {btn(
+            "emoji",
+            "Emoji einfügen",
+            "Emoji einfügen (oder Windows-Taste + Punkt)",
+            () => {
+              saveSelection();
+              setEmojiOpen((o) => !o);
+            },
+            <span className="emoji-icon">😊</span>,
+          )}
+          {emojiOpen && <EmojiPicker onPick={insertEmoji} onClose={() => setEmojiOpen(false)} />}
+        </span>
       </div>
       <div
         id={id}
