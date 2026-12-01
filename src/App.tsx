@@ -31,6 +31,7 @@ export default function App() {
   const anchor = useRef<number | null>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
   const [allowRemote, setAllowRemote] = useState(false);
   const [reloadDetail, setReloadDetail] = useState(0);
   /** Suche auf alle Ordner ausweiten, obwohl man z. B. in Gesendet ist */
@@ -206,6 +207,9 @@ export default function App() {
     }
     let cancelled = false;
     setDetailError(null);
+    // Nicht die vorige Mail stehen lassen: kurz "Wird geladen" zeigen, falls es dauert
+    setDetail((d) => (d && d.id === selectedId ? d : null));
+    const slow = window.setTimeout(() => !cancelled && setDetailLoading(true), 250);
     api
       .getMessage(selectedId, allowRemote)
       .then((d) => {
@@ -213,9 +217,15 @@ export default function App() {
         setDetail(d);
         setMessages((list) => list.map((m) => (m.id === d.id && !m.seen ? { ...m, seen: true } : m)));
       })
-      .catch((e) => !cancelled && setDetailError(String(e)));
+      .catch((e) => !cancelled && setDetailError(String(e)))
+      .finally(() => {
+        window.clearTimeout(slow);
+        if (!cancelled) setDetailLoading(false);
+      });
     return () => {
       cancelled = true;
+      window.clearTimeout(slow);
+      setDetailLoading(false);
     };
   }, [selectedId, allowRemote, reloadDetail]);
 
@@ -645,6 +655,8 @@ export default function App() {
         <Reader
           detail={detail}
           error={detailError}
+          loading={detailLoading}
+          onRetry={() => setReloadDetail((n) => n + 1)}
           account={detail ? accountById.get(detail.accountId) : undefined}
           folder={detail ? folderById.get(detail.folderId) : undefined}
           moveTargets={moveTargets}

@@ -221,9 +221,14 @@ async fn get_message(app: AppHandle, state: State<'_, AppState>, id: i64, allow_
             }
         }
         if !m.seen {
-            db::set_flags(&db.conn()?, id, true, m.flagged)?;
+            // Als gelesen markieren im Hintergrund: Das Anzeigen soll nie auf die Datenbank
+            // (z. B. während eines Abgleichs) oder den Server warten müssen.
             let db2 = db.clone();
+            let flagged = m.flagged;
             std::thread::spawn(move || {
+                if let Ok(c) = db2.conn() {
+                    let _ = db::set_flags(&c, id, true, flagged);
+                }
                 let _ = imap_sync::set_seen(&db2, id, true);
             });
         }

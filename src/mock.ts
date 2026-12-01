@@ -189,6 +189,7 @@ export const mockApi: Api = {
   },
   getMessage: async (id, allowRemote) => {
     const m = messages.find((x) => x.id === id)!;
+    if (m.subject === "Wochenübersicht") await wait(1500);
     m.seen = true;
     const hasRemote = !!m.bodyHtml && /<img[^>]+src="https?:/i.test(m.bodyHtml);
     const trusted = trustedSenders.has(m.fromAddr.toLowerCase());

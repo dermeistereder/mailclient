@@ -8,6 +8,8 @@ import { AttachmentList } from "./Attachments";
 interface Props {
   detail: MessageDetail | null;
   error: string | null;
+  loading: boolean;
+  onRetry: () => void;
   account?: Account;
   folder?: Folder;
   moveTargets: Folder[];
@@ -111,7 +113,24 @@ export function Reader(p: Props) {
   if (p.error) {
     return (
       <article className="reader">
-        <div className="reader-empty">Die Nachricht konnte nicht geladen werden.<br />{p.error}</div>
+        <div className="reader-empty column">
+          <p>Die Nachricht konnte nicht geladen werden.</p>
+          <p className="muted small">{p.error}</p>
+          <button className="ghost-btn" onClick={p.onRetry}>
+            <Icon name="refresh" size={15} /> Erneut versuchen
+          </button>
+        </div>
+      </article>
+    );
+  }
+  if (!d && p.loading) {
+    return (
+      <article className="reader">
+        <div className="reader-empty column" role="status">
+          <span className="loader" aria-hidden="true" />
+          <p>Wird geladen …</p>
+          <p className="muted small">Große Mails und Anhänge werden dabei vom Server geholt.</p>
+        </div>
       </article>
     );
   }

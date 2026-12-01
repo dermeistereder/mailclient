@@ -55,15 +55,44 @@ impl imap::Authenticator for XOAuth2<'_> {
     }
 }
 
+/// Höchstens so lange auf den Verbindungsaufbau bzw. eine Antwort des Servers warten.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn tcp_connect(host: &str, port: u16) -> Result<TcpStream, String> {
+    use std::net::ToSocketAddrs;
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|err| format!("Server {host} nicht gefunden: {err}"))?;
+    let mut last = String::from("keine Adresse");
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
+            Ok(s) => {
+                s.set_read_timeout(Some(IO_TIMEOUT)).map_err(e)?;
+                s.set_write_timeout(Some(IO_TIMEOUT)).map_err(e)?;
+                return Ok(s);
+            }
+            Err(err) => last = err.to_string(),
+        }
+    }
+    Err(format!("Server {host} antwortet nicht ({last})"))
+}
+
 pub fn connect(acc: &Account, cred: &Cred) -> Result<Session, String> {
     let tls = native_tls::TlsConnector::builder().build().map_err(e)?;
     let host = acc.imap_host.as_str();
+    let fail = |err: String| format!("Verbindung zu {host} fehlgeschlagen: {err}");
+    let tcp = tcp_connect(host, acc.imap_port).map_err(fail)?;
     let client = if acc.imap_security == "starttls" {
-        imap::connect_starttls((host, acc.imap_port), host, &tls)
+        let mut plain = imap::Client::new(tcp);
+        plain.read_greeting().map_err(|err| fail(err.to_string()))?;
+        plain.secure(host, &tls).map_err(|err| fail(err.to_string()))?
     } else {
-        imap::connect((host, acc.imap_port), host, &tls)
-    }
-    .map_err(|err| format!("Verbindung zu {host} fehlgeschlagen: {err}"))?;
+        let stream = tls.connect(host, tcp).map_err(|err| fail(err.to_string()))?;
+        let mut c = imap::Client::new(stream);
+        c.read_greeting().map_err(|err| fail(err.to_string()))?;
+        c
+    };
     match cred {
         Cred::Password(pw) => client
             .login(&acc.username, pw)
