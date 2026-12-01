@@ -457,7 +457,7 @@ pub fn notifiable(conn: &Connection, ids: &[i64]) -> DbResult<Vec<(MessageSummar
                      WHERE m.id = ?1 AND m.seen = 0 AND m.hidden = 0 AND a.notify = 1"
                 ),
                 [id],
-                |r| Ok((summary_from_row(r)?, r.get::<_, String>(11)?)),
+                |r| Ok((summary_from_row(r)?, r.get::<_, String>(12)?)),
             )
             .optional()
             .map_err(e)?;
@@ -574,10 +574,12 @@ pub struct MessageSummary {
     pub flagged: bool,
     pub preview: String,
     pub has_attachments: bool,
+    /// Empfänger, für Gesendet und Entwürfe
+    pub to_text: String,
 }
 
 const SUMMARY_COLS: &str = "m.id, m.account_id, m.folder_id, m.subject, m.from_name, m.from_addr, m.date,
-    m.seen, m.flagged, m.preview, m.has_attachments";
+    m.seen, m.flagged, m.preview, m.has_attachments, m.to_text";
 
 fn summary_from_row(r: &Row) -> rusqlite::Result<MessageSummary> {
     Ok(MessageSummary {
@@ -592,6 +594,7 @@ fn summary_from_row(r: &Row) -> rusqlite::Result<MessageSummary> {
         flagged: r.get::<_, i64>(8)? != 0,
         preview: r.get(9)?,
         has_attachments: r.get::<_, i64>(10)? != 0,
+        to_text: r.get(11)?,
     })
 }
 

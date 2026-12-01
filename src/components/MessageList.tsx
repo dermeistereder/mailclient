@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Account, MessageSummary } from "../types";
-import { senderLabel, shortDate } from "../util";
+import { isOutgoingRole, recipientsLabel, senderLabel, shortDate } from "../util";
 import { DRAG_TYPE } from "./Sidebar";
 import { Icon } from "./Icon";
 
@@ -12,6 +12,8 @@ interface Props {
   onSelect: (id: number, mods: { shift: boolean; ctrl: boolean }) => void;
   accountById: Map<number, Account>;
   showAccount: boolean;
+  /** Ordnerart einer Mail, damit bei Gesendet/Entwürfen der Empfänger angezeigt wird */
+  roleOf: (folderId: number) => string | null;
   searching: boolean;
   searchLabel: string;
   /** Gesetzt, wenn gerade nur in einem Bereich (z. B. Gesendet) gesucht wird */
@@ -77,7 +79,13 @@ export function MessageList(p: Props) {
               <span className="row-mark">{!m.seen && <span className="unread-dot" />}</span>
               <span className="row-body">
                 <span className="row-top">
-                  <span className="row-from">{senderLabel(m.fromName, m.fromAddr)}</span>
+                  {isOutgoingRole(p.roleOf(m.folderId)) ? (
+                    <span className="row-from">
+                      <span className="row-to-label">An:</span> {recipientsLabel(m.toText)}
+                    </span>
+                  ) : (
+                    <span className="row-from">{senderLabel(m.fromName, m.fromAddr)}</span>
+                  )}
                   {m.hasAttachments && <Icon name="paperclip" size={13} className="row-clip" />}
                   <span className="row-date">{shortDate(m.date)}</span>
                 </span>

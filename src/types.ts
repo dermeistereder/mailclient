@@ -65,6 +65,7 @@ export interface MessageSummary {
   flagged: boolean;
   preview: string;
   hasAttachments: boolean;
+  toText: string;
 }
 
 export interface AttachmentInfo {

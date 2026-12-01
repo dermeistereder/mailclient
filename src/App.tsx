@@ -337,7 +337,12 @@ export default function App() {
     if (!detail) return;
     const acc = accountById.get(detail.accountId);
     const own = (acc?.email ?? "").toLowerCase();
-    const from = formatAddress(detail.fromName, detail.fromAddr);
+    // Bei eigenen (gesendeten) Mails geht die Antwort an die ursprünglichen Empfänger
+    const outgoingRole = folderById.get(detail.folderId)?.role;
+    const from =
+      outgoingRole === "sent" || outgoingRole === "drafts"
+        ? detail.toText.replace(/[\s,]+$/, "")
+        : formatAddress(detail.fromName, detail.fromAddr);
     let cc = "";
     if (all) {
       const all = splitRecipients([detail.toText, detail.ccText].join(", "));
@@ -623,6 +628,7 @@ export default function App() {
         />
         <Splitter label="Breite der Seitenleiste" width={sidebarWidth} onChange={(w) => setSidebarWidth(w < 0 ? 250 : w)} />
         <MessageList
+          roleOf={(fid) => folderById.get(fid)?.role ?? null}
           messages={messages}
           selectedId={selectedId}
           selectedIds={selectedIds}

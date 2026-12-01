@@ -162,3 +162,21 @@ export function splitRecipients(value: string): { done: string[]; last: string }
   }
   return { done: parts.filter(Boolean), last: cur.trim() };
 }
+
+/** Empfänger kurz für die Liste: "Martin Holy, Andrea Morawetz +3" */
+export function recipientsLabel(toText: string, max = 2): string {
+  const { done, last } = splitRecipients(toText);
+  const all = [...done, last].filter(Boolean).map((r) => {
+    const m = r.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/);
+    if (m) return m[1].trim() || m[2].trim();
+    return r.trim();
+  });
+  if (all.length === 0) return "(Kein Empfänger)";
+  const shown = all.slice(0, max).join(", ");
+  return all.length > max ? `${shown} +${all.length - max}` : shown;
+}
+
+/** Ordner, in denen der Empfänger statt des Absenders wichtig ist */
+export function isOutgoingRole(role: string | null | undefined): boolean {
+  return role === "sent" || role === "drafts";
+}

@@ -379,3 +379,6 @@ body.resizing iframe { pointer-events: none; }
   .reader-tools .ghost-btn { padding: 0 9px; }
 }
 .reader { container: reader / inline-size; }
+
+.row-to-label { font-weight: 400; color: var(--muted); }
+.row.selected .row-to-label { color: #e6eefc; }

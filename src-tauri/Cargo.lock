@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "mailclient"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "ammonia",
  "base64 0.22.1",

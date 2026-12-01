@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Account, Folder, MessageDetail } from "../types";
-import { initials, longDate, ROLE_NAMES, senderLabel } from "../util";
+import { initials, isOutgoingRole, longDate, recipientsLabel, ROLE_NAMES, senderLabel } from "../util";
 import { Icon } from "./Icon";
 import { AttachmentList } from "./Attachments";
 
@@ -162,6 +162,7 @@ export function Reader(p: Props) {
 
   const saved = contact === "saved" || contact === "google";
   const isDraft = p.folder?.role === "drafts";
+  const outgoing = isOutgoingRole(p.folder?.role);
   const addContact = async () => {
     try {
       const where = await api.saveContact(d.fromAddr, d.fromName);
@@ -176,13 +177,24 @@ export function Reader(p: Props) {
     <article className="reader">
       <div className="reader-inner">
         <div className="reader-head">
-          <div className="avatar">{initials(d.fromName, d.fromAddr)}</div>
+          <div className="avatar">{outgoing ? initials(recipientsLabel(d.toText, 1), "") : initials(d.fromName, d.fromAddr)}</div>
           <div className="head-text">
             <div className="head-line">
-              <span className="head-from">{senderLabel(d.fromName, d.fromAddr)}</span>
+              <span className="head-from">
+                {outgoing ? (
+                  <>
+                    <span className="row-to-label">An:</span> {recipientsLabel(d.toText, 3)}
+                  </>
+                ) : (
+                  senderLabel(d.fromName, d.fromAddr)
+                )}
+              </span>
               <span className="head-date">{longDate(d.date)}</span>
             </div>
             <h1 className="head-subject">{d.subject || "(Kein Betreff)"}</h1>
+            {outgoing ? (
+              <div className="head-meta">Von: {d.fromName ? `${d.fromName} <${d.fromAddr}>` : d.fromAddr}</div>
+            ) : (
             <div className="head-meta">
               {d.fromAddr}
               {saved ? (
@@ -197,6 +209,7 @@ export function Reader(p: Props) {
                 )
               )}
             </div>
+            )}
             <div className="head-meta">
               {p.account && <span className="dot small" style={{ background: p.account.color }} />}
               An: {d.toText || p.account?.email}
