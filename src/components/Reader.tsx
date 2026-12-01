@@ -29,6 +29,7 @@ interface Props {
 
 const FRAME_CSS = `
   html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:14px/1.55 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;overflow-wrap:anywhere}
+  html{overflow-x:auto;overflow-y:hidden}
   img{max-width:100%;height:auto}
   a{color:#1F5FCC}
   blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #d0d0d6;color:#4a4a4f}
@@ -69,10 +70,27 @@ function HtmlBody({ html, onMailto }: { html: string; onMailto: (to: string) => 
       const doc = frame.contentDocument as (Document & { __bound?: boolean }) | null;
       if (!doc || doc.__bound) return;
       doc.__bound = true;
-      const measure = () => setHeight(Math.max(60, doc.documentElement.scrollHeight));
-      measure();
-      ro = new ResizeObserver(measure);
-      ro.observe(doc.body);
+      const body = doc.body as HTMLElement & { style: CSSStyleDeclaration & { zoom?: string } };
+      /** Breite Mails (z. B. Newsletter mit fester Breite) so verkleinern, dass sie in die Spalte passen. */
+      const fit = () => {
+        const available = frame.clientWidth;
+        if (!available) return;
+        body.style.zoom = "1";
+        const natural = Math.max(doc.documentElement.scrollWidth, body.scrollWidth);
+        const scale = natural > available + 2 ? Math.max(0.35, available / natural) : 1;
+        body.style.zoom = scale === 1 ? "" : String(scale);
+        setHeight(Math.max(60, Math.ceil(doc.documentElement.scrollHeight)));
+      };
+      let pending = 0;
+      const schedule = () => {
+        cancelAnimationFrame(pending);
+        pending = requestAnimationFrame(fit);
+      };
+      fit();
+      // Neu anpassen, wenn sich die Spaltenbreite ändert oder Bilder nachladen
+      ro = new ResizeObserver(schedule);
+      ro.observe(frame);
+      doc.querySelectorAll("img").forEach((img) => img.addEventListener("load", schedule));
       doc.addEventListener("click", (e) => {
         const a = (e.target as HTMLElement).closest("a");
         if (!a) return;

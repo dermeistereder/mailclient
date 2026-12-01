@@ -130,6 +130,8 @@ const trustedSenders = new Set<string>();
 messages[3].bodyHtml =
   '<p>Neue Bestellung #1048</p><img src="https://example.com/banner.png" alt="Banner" width="300" height="80"><p>2 Artikel, Versand nach Linz.</p>';
 
+messages[9].bodyHtml =
+  '<table width="900" style="width:900px;border-collapse:collapse;background:#f3f5f8"><tr><td style="padding:24px;font:20px Arial;background:#1f5fcc;color:#fff">Wochenübersicht · Forum</td></tr><tr><td style="padding:24px;font:15px Arial">3 neue Antworten in Themen, denen Sie folgen. Diese Mail ist absichtlich 900 Pixel breit gebaut, wie viele Newsletter.</td></tr></table>';
 const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen && !m.hidden).length;
 const listeners: Record<string, (() => void)[]> = {};
 const emit = (n: string) => (listeners[n] || []).forEach((cb) => cb());
