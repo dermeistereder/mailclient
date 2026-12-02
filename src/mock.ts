@@ -61,7 +61,7 @@ const inbox = (accId: number) => folders.find((f) => f.accountId === accId && f.
 
 type M = [number, string, string, number, boolean, string, string];
 const raw: M[] = [
-  [1, "Martina Huber", "martina.huber@beispiel.at", 0.4, false, "Angebot Badsanierung", "Guten Morgen,\n\nwie besprochen schicke ich Ihnen die Maße für das Bad im ersten Stock. Die Fliesen würden wir gerne bis zur Decke ziehen.\n\nWäre ein Termin nächste Woche Dienstag oder Mittwoch möglich?\n\nViele Grüße\nMartina Huber"],
+  [1, "Martina Huber", "martina.huber@beispiel.at", 0.4, false, "Angebot Badsanierung", "Guten Morgen,\n\nwie besprochen schicke ich Ihnen die Maße für das Bad im ersten Stock. Die Fliesen würden wir gerne bis zur Decke ziehen.\n\nWäre ein Termin nächste Woche Dienstag oder Mittwoch möglich?\n\nUnsere Pläne liegen auf www.huber-bau.at/plaene, Fragen gerne an planung@huber-bau.at oder telefonisch unter +43 664 123 45 67.\n\nViele Grüße\nMartina Huber"],
   [2, "Thomas Leitner", "thomas.leitner@gmail.com", 1, false, "Samstag Grillen?", "Hey,\n\nwir wollten am Samstag ab 17 Uhr grillen. Bist du dabei? Bring gern wen mit.\n\nLG Thomas"],
   [4, "Steuerberatung Gruber", "office@kanzlei-gruber.at", 2, false, "Unterlagen Umsatzsteuer November", "Sehr geehrte Damen und Herren,\n\nbitte übermitteln Sie uns die Belege für November bis zum 10. des Folgemonats, damit wir die UVA fristgerecht abgeben können.\n\nMit freundlichen Grüßen\nKanzlei Gruber"],
   [3, "Bestellsystem", "noreply@shop.example", 20, true, "Neue Bestellung #1048", "Neue Bestellung #1048\n\n2 Artikel, Versand nach Linz.\nZahlung eingegangen.\n\nBitte innerhalb von 2 Werktagen versenden."],
@@ -130,6 +130,7 @@ const trustedSenders = new Set<string>();
 messages[3].bodyHtml =
   '<p>Neue Bestellung #1048</p><img src="https://example.com/banner.png" alt="Banner" width="300" height="80"><p>2 Artikel, Versand nach Linz.</p>';
 
+messages[6].bodyHtml = '<p>Sehr geehrter Kunde,</p><p>die Armaturen kommen am 9. Dezember. Details: https://mayr-beispiel.at/lieferung?nr=4711 oder www.mayr-beispiel.at</p><p>Ihr Team vom Großhandel Mayr · <a href="https://mayr-beispiel.at">Webseite</a></p>';
 messages[9].bodyHtml =
   '<table width="900" style="width:900px;border-collapse:collapse;background:#f3f5f8"><tr><td style="padding:24px;font:20px Arial;background:#1f5fcc;color:#fff">Wochenübersicht · Forum</td></tr><tr><td style="padding:24px;font:15px Arial">3 neue Antworten in Themen, denen Sie folgen. Diese Mail ist absichtlich 900 Pixel breit gebaut, wie viele Newsletter.</td></tr></table>';
 const unreadFor = (fid: number) => messages.filter((m) => m.folderId === fid && !m.seen && !m.hidden).length;
@@ -237,6 +238,10 @@ export const mockApi: Api = {
     idx === 1
       ? "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#cfd8dc"/><path d="M0 120 L60 50 L100 90 L130 60 L160 100 V120Z" fill="#90a4ae"/></svg>')
       : null,
+  openMessageWindow: async (id) => {
+    window.open(`${location.pathname}?message=${id}`, "_blank", "width=960,height=780");
+  },
+  closeThisWindow: async () => window.close(),
   openLocalFile: async (path) => {
     window.alert(`(Vorschau) ${path} würde jetzt geöffnet.`);
   },

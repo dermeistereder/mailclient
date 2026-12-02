@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { Account, Folder, MessageDetail } from "../types";
-import { initials, isOutgoingRole, longDate, recipientsLabel, ROLE_NAMES, senderLabel } from "../util";
+import { findLinks, initials, isOutgoingRole, linkifyDocument, longDate, recipientsLabel, ROLE_NAMES, senderLabel } from "../util";
 import { Icon } from "./Icon";
 import { AttachmentList } from "./Attachments";
 
@@ -31,20 +31,19 @@ const FRAME_CSS = `
   html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;font:14px/1.55 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;overflow-wrap:anywhere}
   html{overflow-x:auto;overflow-y:hidden}
   img{max-width:100%;height:auto}
-  a{color:#1F5FCC}
+  a{color:#1F5FCC;text-decoration:underline;cursor:pointer}
   blockquote{margin:0 0 0 4px;padding-left:12px;border-left:2px solid #d0d0d6;color:#4a4a4f}
   pre{white-space:pre-wrap}
 `;
 
 function linkify(text: string) {
-  const parts = text.split(/(https?:\/\/[^\s<>"')\]]+|mailto:[^\s<>"')\]]+)/g);
-  return parts.map((part, i) =>
-    i % 2 === 1 ? (
-      <a key={i} href={part} data-ext="1">
-        {part}
+  return findLinks(text).map((part, i) =>
+    part.href ? (
+      <a key={i} href={part.href} data-ext="1">
+        {part.text}
       </a>
     ) : (
-      part
+      part.text
     ),
   );
 }
@@ -53,6 +52,8 @@ function linkify(text: string) {
 function openLink(href: string, onMailto: (to: string) => void) {
   if (/^mailto:/i.test(href)) {
     onMailto(decodeURIComponent(href.slice(7).split("?")[0]));
+  } else if (/^www\./i.test(href)) {
+    api.openUrl(`https://${href}`).catch(() => {});
   } else if (/^(https?:|tel:)/i.test(href)) {
     api.openUrl(href).catch(() => {});
   }
@@ -70,6 +71,12 @@ function HtmlBody({ html, onMailto }: { html: string; onMailto: (to: string) => 
       const doc = frame.contentDocument as (Document & { __bound?: boolean }) | null;
       if (!doc || doc.__bound) return;
       doc.__bound = true;
+      // Adressen, die nur als Text in der Mail stehen, anklickbar machen
+      try {
+        linkifyDocument(doc);
+      } catch {
+        /* Darstellung nie daran scheitern lassen */
+      }
       const body = doc.body as HTMLElement & { style: CSSStyleDeclaration & { zoom?: string } };
       /** Breite Mails (z. B. Newsletter mit fester Breite) so verkleinern, dass sie in die Spalte passen. */
       const fit = () => {

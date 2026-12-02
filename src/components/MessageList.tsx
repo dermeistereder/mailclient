@@ -10,6 +10,8 @@ interface Props {
   /** Alle markierten Mails (bei Mehrfachauswahl mehr als eine) */
   selectedIds: number[];
   onSelect: (id: number, mods: { shift: boolean; ctrl: boolean }) => void;
+  /** Doppelklick: in eigenem Fenster öffnen */
+  onOpen: (id: number) => void;
   accountById: Map<number, Account>;
   showAccount: boolean;
   /** Ordnerart einer Mail, damit bei Gesendet/Entwürfen der Empfänger angezeigt wird */
@@ -62,6 +64,8 @@ export function MessageList(p: Props) {
               data-id={m.id}
               className={"row" + (on ? " selected" : "") + (m.seen ? "" : " unread")}
               onClick={(e) => p.onSelect(m.id, { shift: e.shiftKey, ctrl: e.ctrlKey || e.metaKey })}
+              onDoubleClick={() => p.onOpen(m.id)}
+              title="Doppelklick öffnet die Mail in einem eigenen Fenster"
               onMouseDown={(e) => {
                 // Umschalt+Klick soll keinen Text markieren
                 if (e.shiftKey) e.preventDefault();

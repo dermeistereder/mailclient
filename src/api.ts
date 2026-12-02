@@ -51,6 +51,27 @@ const realApi = {
     return call<number>("save_all_attachments", { messageId, dir });
   },
   attachmentPreview: (messageId: number, idx: number) => call<string | null>("attachment_preview", { messageId, idx }),
+  /** Mail in einem eigenen Fenster öffnen (Doppelklick in der Liste) */
+  openMessageWindow: async (id: number, title: string) => {
+    const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
+    const label = `msg-${id}-${Date.now()}`;
+    const w = new WebviewWindow(label, {
+      url: `index.html?message=${id}`,
+      title: title || "Nachricht",
+      width: 960,
+      height: 780,
+      minWidth: 520,
+      minHeight: 420,
+    });
+    await new Promise<void>((resolve, reject) => {
+      w.once("tauri://created", () => resolve());
+      w.once("tauri://error", (e) => reject(new Error(String(e.payload))));
+    });
+  },
+  closeThisWindow: async () => {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    await getCurrentWindow().close();
+  },
   openLocalFile: (path: string) => call<void>("open_local_file", { path }),
   attachmentsAsFiles: (messageId: number) => call<LocalFile[]>("attachments_as_files", { messageId }),
   /** Dateiauswahl für Anhänge */

@@ -7,7 +7,8 @@ import { Reader } from "./components/Reader";
 import { Compose } from "./components/Compose";
 import { AccountDialog } from "./components/AccountDialog";
 import { Icon } from "./components/Icon";
-import { ROLE_NAMES, formatAddress, parseDraft, quoteFor, splitRecipients } from "./util";
+import { ROLE_NAMES, parseDraft } from "./util";
+import { buildSenders, forwardInit, replyInit, senderKeyFor as senderKeyForList } from "./mailActions";
 import { Splitter, useStoredWidth } from "./components/Splitter";
 import { MultiPanel } from "./components/MultiPanel";
 
@@ -267,23 +268,8 @@ export default function App() {
   // ---------- Aktionen ----------
 
   // Alle wählbaren Absender: Hauptadresse jedes Kontos plus seine weiteren Adressen
-  const senders: Sender[] = useMemo(
-    () =>
-      accounts.flatMap((a) => [
-        { key: `a${a.id}`, accountId: a.id, identityId: null, email: a.email, displayName: a.displayName, signature: a.signature, label: `${a.name} · ${a.email}` },
-        ...identities
-          .filter((i) => i.accountId === a.id)
-          .map((i) => ({ key: `i${i.id}`, accountId: a.id, identityId: i.id, email: i.email, displayName: i.displayName, signature: i.signature, label: `${a.name} · ${i.email}` })),
-      ]),
-    [accounts, identities],
-  );
-
-  /** Passende Absenderadresse: die, an die die Mail ging, sonst die Hauptadresse des Kontos. */
-  const senderKeyFor = (accountId: number, addressed = ""): string => {
-    const own = senders.filter((s) => s.accountId === accountId);
-    const hit = own.find((s) => addressed.toLowerCase().includes(s.email.toLowerCase()));
-    return (hit ?? own[0] ?? senders[0])?.key ?? "";
-  };
+  const senders: Sender[] = useMemo(() => buildSenders(accounts, identities), [accounts, identities]);
+  const senderKeyFor = (accountId: number, addressed = ""): string => senderKeyForList(senders, accountId, addressed);
 
   const defaultAccountId = (): number | null => {
     if (detail) return detail.accountId;
@@ -335,53 +321,18 @@ export default function App() {
 
   const reply = (all: boolean) => {
     if (!detail) return;
-    const acc = accountById.get(detail.accountId);
-    const own = (acc?.email ?? "").toLowerCase();
-    // Bei eigenen (gesendeten) Mails geht die Antwort an die ursprünglichen Empfänger
-    const outgoingRole = folderById.get(detail.folderId)?.role;
-    const from =
-      outgoingRole === "sent" || outgoingRole === "drafts"
-        ? detail.toText.replace(/[\s,]+$/, "")
-        : formatAddress(detail.fromName, detail.fromAddr);
-    let cc = "";
-    if (all) {
-      const all = splitRecipients([detail.toText, detail.ccText].join(", "));
-      cc = [...all.done, all.last]
-        .map((s) => s.trim())
-        .filter((s) => s && !s.toLowerCase().includes(own) && !s.toLowerCase().includes(detail.fromAddr.toLowerCase()))
-        .join(", ");
-    }
-    const subject = /^(re|aw):/i.test(detail.subject) ? detail.subject : `Re: ${detail.subject}`;
-    setCompose({
-      senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`),
-      to: from + ", ",
-      cc: cc ? cc + ", " : "",
-      subject,
-      quote: quoteFor(detail.fromName, detail.fromAddr, detail.date, detail.bodyText),
-      inReplyTo: detail.messageId,
-    });
+    setCompose(replyInit(detail, all, senders, accounts, folderById.get(detail.folderId)?.role));
   };
 
   const forward = () => {
     if (!detail) return;
-    const subject = /^(wg|fwd?):/i.test(detail.subject) ? detail.subject : `WG: ${detail.subject}`;
-    const header = [
-      "---------- Weitergeleitete Nachricht ----------",
-      `Von: ${detail.fromName ? `${detail.fromName} <${detail.fromAddr}>` : detail.fromAddr}`,
-      `Betreff: ${detail.subject}`,
-      `An: ${detail.toText}`,
-      "",
-    ].join("\n");
-    setCompose({
-      senderKey: senderKeyFor(detail.accountId, `${detail.toText} ${detail.ccText}`),
-      to: "",
-      cc: "",
-      subject,
-      quote: header + detail.bodyText,
-      inReplyTo: null,
-      // Weiterleiten nimmt die Anhänge der Originalmail mit
-      attachmentsFrom: detail.attachments.length ? detail.id : undefined,
-    });
+    setCompose(forwardInit(detail, senders));
+  };
+
+  /** Doppelklick: Mail in einem eigenen Fenster öffnen */
+  const openInWindow = (id: number) => {
+    const m = messages.find((x) => x.id === id);
+    api.openMessageWindow(id, m?.subject || "Nachricht").catch((e) => flash(String(e)));
   };
 
   const selectedIds: number[] = multi.length > 1 ? multi : selectedId !== null ? [selectedId] : [];
@@ -633,6 +584,7 @@ export default function App() {
           selectedId={selectedId}
           selectedIds={selectedIds}
           onSelect={select}
+          onOpen={openInWindow}
           accountById={accountById}
           showAccount={multiAccount}
           searching={searching}

@@ -3,7 +3,8 @@
   "identifier": "default",
   "description": "Standardrechte des Hauptfensters",
   "windows": [
-    "main"
+    "main",
+    "msg-*"
   ],
   "permissions": [
     "core:default",
@@ -11,6 +12,9 @@
     "updater:default",
     "process:allow-restart",
     "core:window:allow-set-overlay-icon",
-    "dialog:default"
+    "dialog:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-close",
+    "core:window:allow-set-title"
   ]
 }

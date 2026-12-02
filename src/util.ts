@@ -180,3 +180,67 @@ export function recipientsLabel(toText: string, max = 2): string {
 export function isOutgoingRole(role: string | null | undefined): boolean {
   return role === "sent" || role === "drafts";
 }
+
+// ---------- Links im Text erkennen ----------
+
+/** Webadressen (auch "www." ohne https), E-Mail-Adressen und internationale Telefonnummern */
+const LINK_RE =
+  /((?:https?:\/\/|www\.)[^\s<>"'()[\]{}]+[^\s<>"'()[\]{}.,;:!?]|[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}|\+\d{1,3}(?:[ /-]?\(?\d{1,5}\)?){2,6})/gi;
+
+const LINK_TEST = new RegExp(LINK_RE.source, "i");
+
+export interface TextPart {
+  text: string;
+  href?: string;
+}
+
+/** Zerlegt Text in normale Teile und Links. */
+export function findLinks(text: string): TextPart[] {
+  const out: TextPart[] = [];
+  let last = 0;
+  for (const m of text.matchAll(LINK_RE)) {
+    const s = m[0];
+    const i = m.index ?? 0;
+    let href: string;
+    if (/^https?:\/\//i.test(s)) href = s;
+    else if (/^www\./i.test(s)) href = `https://${s}`;
+    else if (s.includes("@")) href = `mailto:${s}`;
+    else {
+      const digits = s.replace(/[^\d+]/g, "");
+      if (digits.length < 8) continue; // zu kurz für eine Telefonnummer
+      href = `tel:${digits}`;
+    }
+    if (i > last) out.push({ text: text.slice(last, i) });
+    out.push({ text: s, href });
+    last = i + s.length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+/** Macht in einem HTML-Dokument Adressen anklickbar, die nur als Text dastehen. */
+export function linkifyDocument(doc: Document) {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => {
+      const p = n.parentElement;
+      if (!p || p.closest("a, script, style, textarea, button")) return NodeFilter.FILTER_REJECT;
+      return LINK_TEST.test(n.nodeValue ?? "") ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+    },
+  });
+  const nodes: Text[] = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  for (const node of nodes) {
+    const parts = findLinks(node.nodeValue ?? "");
+    if (!parts.some((p) => p.href)) continue;
+    const frag = doc.createDocumentFragment();
+    for (const p of parts) {
+      if (p.href) {
+        const a = doc.createElement("a");
+        a.href = p.href;
+        a.textContent = p.text;
+        frag.appendChild(a);
+      } else frag.appendChild(doc.createTextNode(p.text));
+    }
+    node.parentNode?.replaceChild(frag, node);
+  }
+}

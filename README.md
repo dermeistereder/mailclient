@@ -11,7 +11,7 @@ https://github.com/dermeistereder/mailclient/releases/latest
 Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
 Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
 
-## Was er kann (Version 0.6)
+## Was er kann (Version 0.7)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
@@ -29,6 +29,8 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Anhänge:** beim Schreiben über „Anhang“ oder per Ziehen aus dem Explorer, mit Hinweis ab 25 MB. Empfangene Anhänge erscheinen unter dem Text, Doppelklick öffnet sie, „Speichern“ bzw. „Alle speichern“ legt sie ab, Bilder mit Vorschau. Weiterleiten nimmt die Anhänge mit.
 - **Gesendet, Entwürfe, Spam pro Konto:** unter „Alle Konten“ aufklappbar. Die Suche gilt dort für diesen Bereich über alle Konten, mit „Überall suchen“ zum Ausweiten.
 - **Bilder pro Absender:** Einmal „Bilder laden“ gedrückt, werden Bilder dieses Absenders künftig immer angezeigt (rückgängig mit „Nicht mehr automatisch laden“).
+- **Eigenes Fenster:** Doppelklick auf eine Mail öffnet sie in einem eigenen Fenster (mehrere gleichzeitig möglich, Esc schließt).
+- **Links erkennen:** Webadressen (auch „www.“), E-Mail-Adressen und Telefonnummern im Text werden automatisch anklickbar.
 - **Spaltenbreiten** per Maus verstellbar (Doppelklick setzt zurück). Die App merkt sie sich.
 - **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt. Passwörter liegen in der Windows-Anmeldeinformationsverwaltung.
 - **Neue Mails sofort:** MeisterMail hält zu jedem Posteingang eine Verbindung offen, der Server meldet neue Mails innerhalb von Sekunden. Zusätzlich Abgleich aller Ordner beim Start, alle 5 Minuten und auf Knopfdruck.
