@@ -7,6 +7,7 @@ mod mail;
 mod notify;
 mod secrets;
 mod smtp;
+mod unsubscribe;
 mod utf7;
 
 use db::{Account, Contact, Db, Folder, Identity, MessageDetail, MessageSummary, Scope};
@@ -344,6 +345,60 @@ fn file_info(paths: Vec<String>) -> Vec<attachments::LocalFile> {
     attachments::file_info(&paths)
 }
 
+/// Newsletter abmelden. Liefert, was passiert ist: "oneclick", "mail" oder eine Adresse zum Öffnen im Browser.
+#[tauri::command]
+async fn unsubscribe(state: State<'_, AppState>, id: i64) -> R<serde_json::Value> {
+    let db = state.db.clone();
+    blocking(move || {
+        let m = db::get_message(&db.conn()?, id)?;
+        let plan = unsubscribe::plan(&m.list_unsubscribe, m.unsubscribe_post)
+            .ok_or("Diese Mail enthält keine Abmelde-Angabe.")?;
+        let result = match plan {
+            unsubscribe::Plan::OneClick(url) => {
+                unsubscribe::one_click(&url)?;
+                serde_json::json!({ "method": "oneclick" })
+            }
+            unsubscribe::Plan::Mail { to, subject, body } => {
+                // Von der Adresse abmelden, an die der Newsletter ging
+                let conn = db.conn()?;
+                let acc = db::get_account(&conn, m.account_id)?;
+                let identity = db::list_identities(&conn)?
+                    .into_iter()
+                    .find(|i| i.account_id == acc.id && m.to_text.to_lowercase().contains(&i.email.to_lowercase()));
+                drop(conn);
+                let mail = smtp::Outgoing {
+                    account_id: acc.id,
+                    identity_id: identity.map(|i| i.id),
+                    to: to.clone(),
+                    cc: String::new(),
+                    bcc: String::new(),
+                    subject,
+                    text: body.clone(),
+                    html: format!("<p>{}</p>", body.replace('<', "&lt;")),
+                    in_reply_to: None,
+                    message_id: None,
+                    attachments: vec![],
+                };
+                let (acc, sender) = sender_for(&db, &mail)?;
+                let cred = imap_sync::credentials(&acc)?;
+                let built = smtp::build(&sender, &mail, false)?;
+                smtp::send(&acc, &cred, &built.message)?;
+                serde_json::json!({ "method": "mail", "to": to })
+            }
+            unsubscribe::Plan::Browser(url) => serde_json::json!({ "method": "browser", "url": url }),
+        };
+        db::mark_unsubscribed(&db.conn()?, id)?;
+        Ok(result)
+    })
+    .await
+}
+
+/// Abmeldung über einen Link im Text (ältere Mails ohne Abmelde-Angabe): nur merken.
+#[tauri::command]
+fn mark_unsubscribed(state: State<AppState>, id: i64) -> R<()> {
+    db::mark_unsubscribed(&state.db.conn()?, id)
+}
+
 #[tauri::command]
 fn restore_messages(state: State<AppState>, ids: Vec<i64>) -> R<()> {
     db::restore_messages(&state.db.conn()?, &ids)
@@ -552,6 +607,8 @@ pub fn run() {
             move_messages,
             delete_messages,
             restore_messages,
+            unsubscribe,
+            mark_unsubscribed,
             move_to_role,
             set_seen_many,
             open_attachment,

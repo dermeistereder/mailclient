@@ -168,6 +168,8 @@ export default function MessageWindow({ id }: { id: number }) {
           }}
           onReply={() => reply(false)}
           onForward={forward}
+          onReplyAll={() => reply(true)}
+          onDelete={del}
           onFlash={flash}
           onRestore={async () => {
             if (!detail) return;

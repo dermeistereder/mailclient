@@ -139,6 +139,10 @@ fn migrate(conn: &Connection) -> DbResult<()> {
     add_column(conn, "messages", "hidden", "INTEGER NOT NULL DEFAULT 0")?;
     add_column(conn, "messages", "bcc_text", "TEXT NOT NULL DEFAULT ''")?;
     add_column(conn, "messages", "attachments_json", "TEXT NOT NULL DEFAULT '[]'")?;
+    // Newsletter abmelden (List-Unsubscribe, RFC 2369 / 8058)
+    add_column(conn, "messages", "list_unsubscribe", "TEXT NOT NULL DEFAULT ''")?;
+    add_column(conn, "messages", "unsubscribe_post", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column(conn, "messages", "unsubscribed", "INTEGER NOT NULL DEFAULT 0")?;
     Ok(())
 }
 
@@ -428,18 +432,21 @@ pub struct NewMessage {
     pub has_attachments: bool,
     pub body_loaded: bool,
     pub attachments_json: String,
+    pub list_unsubscribe: String,
+    pub unsubscribe_post: bool,
 }
 
 /// Gibt die ID zurück, wenn die Mail neu ist (None, wenn sie schon bekannt war).
 pub fn insert_message(conn: &Connection, account_id: i64, folder_id: i64, m: &NewMessage) -> DbResult<Option<i64>> {
     let n = conn.execute(
         "INSERT OR IGNORE INTO messages (account_id, folder_id, uid, message_id, subject, from_name, from_addr,
-            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text, attachments_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
+            to_text, cc_text, date, seen, flagged, preview, body_text, body_html, has_attachments, body_loaded, bcc_text, attachments_json, list_unsubscribe, unsubscribe_post)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         params![
             account_id, folder_id, m.uid, m.message_id, m.subject, m.from_name, m.from_addr, m.to_text,
             m.cc_text, m.date, m.seen as i64, m.flagged as i64, m.preview, m.body_text, m.body_html,
-            m.has_attachments as i64, m.body_loaded as i64, m.bcc_text, m.attachments_json
+            m.has_attachments as i64, m.body_loaded as i64, m.bcc_text, m.attachments_json,
+            m.list_unsubscribe, m.unsubscribe_post as i64
         ],
     )
     .map_err(e)?;
@@ -503,9 +510,11 @@ pub fn accounts_of(conn: &Connection, ids: &[i64]) -> DbResult<Vec<(i64, i64)>> 
 pub fn update_body(conn: &Connection, id: i64, m: &NewMessage) -> DbResult<()> {
     conn.execute(
         "UPDATE messages SET body_text = ?1, body_html = ?2, preview = ?3, has_attachments = ?4, body_loaded = 1,
-            attachments_json = ?6
+            attachments_json = ?6,
+            list_unsubscribe = CASE WHEN ?7 = '' THEN list_unsubscribe ELSE ?7 END,
+            unsubscribe_post = CASE WHEN ?7 = '' THEN unsubscribe_post ELSE ?8 END
          WHERE id = ?5",
-        params![m.body_text, m.body_html, m.preview, m.has_attachments as i64, id, m.attachments_json],
+        params![m.body_text, m.body_html, m.preview, m.has_attachments as i64, id, m.attachments_json, m.list_unsubscribe, m.unsubscribe_post as i64],
     )
     .map_err(e)?;
     Ok(())
@@ -541,6 +550,16 @@ pub fn hide_messages(conn: &Connection, ids: &[i64]) -> DbResult<()> {
         )
         .map_err(e)?;
     }
+    Ok(())
+}
+
+/// Merkt sich, dass man sich von diesem Absender abgemeldet hat (für alle seine Mails).
+pub fn mark_unsubscribed(conn: &Connection, id: i64) -> DbResult<()> {
+    conn.execute(
+        "UPDATE messages SET unsubscribed = 1 WHERE from_addr = (SELECT from_addr FROM messages WHERE id = ?1) COLLATE NOCASE",
+        [id],
+    )
+    .map_err(e)?;
     Ok(())
 }
 
@@ -686,12 +705,17 @@ pub struct MessageDetail {
     /// Bilder werden geladen, weil der Absender freigegeben ist
     pub remote_trusted: bool,
     pub attachments: Vec<crate::mail::AttachmentInfo>,
+    /// Abmelde-Adressen des Newsletters (leer, wenn keine angegeben)
+    pub list_unsubscribe: String,
+    pub unsubscribe_post: bool,
+    pub unsubscribed: bool,
 }
 
 pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
     conn.query_row(
         "SELECT id, account_id, folder_id, uid, message_id, subject, from_name, from_addr, to_text, cc_text,
-                date, seen, flagged, body_text, body_html, has_attachments, body_loaded, bcc_text, hidden, attachments_json
+                date, seen, flagged, body_text, body_html, has_attachments, body_loaded, bcc_text, hidden, attachments_json,
+                list_unsubscribe, unsubscribe_post, unsubscribed
          FROM messages WHERE id = ?1",
         [id],
         |r| {
@@ -718,6 +742,9 @@ pub fn get_message(conn: &Connection, id: i64) -> DbResult<MessageDetail> {
                 has_remote_images: false,
                 remote_trusted: false,
                 attachments: serde_json::from_str(&r.get::<_, String>(19)?).unwrap_or_default(),
+                list_unsubscribe: r.get(20)?,
+                unsubscribe_post: r.get::<_, i64>(21)? != 0,
+                unsubscribed: r.get::<_, i64>(22)? != 0,
             })
         },
     )
@@ -903,6 +930,7 @@ mod tests {
             to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: uid as i64, seen: false, flagged: false,
             preview: String::new(), body_text: format!("Text zu {subject}"), body_html: None,
             has_attachments: false, body_loaded: true, attachments_json: "[]".into(),
+            list_unsubscribe: String::new(), unsubscribe_post: false,
         };
         insert_message(&conn, a1, f1, &msg(1, "Rechnung Konto A")).unwrap();
         insert_message(&conn, a2, f2, &msg(2, "Angebot Konto B")).unwrap();
@@ -957,6 +985,7 @@ mod tests {
             to_text: String::new(), cc_text: String::new(), bcc_text: String::new(), date: 5, seen: false, flagged: false,
             preview: String::new(), body_text: String::new(), body_html: None, has_attachments: false, body_loaded: true,
             attachments_json: "[]".into(),
+            list_unsubscribe: String::new(), unsubscribe_post: false,
         };
         let id = insert_message(&conn, a1, f1, &m).unwrap().expect("neu");
         assert!(insert_message(&conn, a1, f1, &m).unwrap().is_none());

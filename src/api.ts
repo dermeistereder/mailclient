@@ -31,6 +31,9 @@ const realApi = {
   moveMessages: (ids: number[], folderId: number) => call<void>("move_messages", { ids, folderId }),
   deleteMessages: (ids: number[]) => call<void>("delete_messages", { ids }),
   restoreMessages: (ids: number[]) => call<void>("restore_messages", { ids }),
+  /** Newsletter abmelden: "oneclick" und "mail" sind erledigt, bei "browser" muss die Seite geöffnet werden */
+  unsubscribe: (id: number) => call<{ method: "oneclick" | "mail" | "browser"; url?: string; to?: string }>("unsubscribe", { id }),
+  markUnsubscribed: (id: number) => call<void>("mark_unsubscribed", { id }),
   /** "junk" = als Spam markieren, "inbox" = kein Spam */
   moveToRole: (ids: number[], role: "junk" | "inbox") => call<void>("move_to_role", { ids, role }),
   setSeenMany: (ids: number[], seen: boolean) => call<void>("set_seen_many", { ids, seen }),

@@ -1,6 +1,6 @@
 [package]
 name = "mailclient"
-version = "0.7.0"
+version = "0.8.0"
 description = "MeisterMail: schlanker Mail-Client mit gemeinsamem Posteingang"
 edition = "2021"
 

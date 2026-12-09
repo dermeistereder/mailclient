@@ -96,6 +96,10 @@ export interface MessageDetail extends MessageSummary {
   /** Bilder werden geladen, weil der Absender freigegeben ist */
   remoteTrusted: boolean;
   attachments: AttachmentInfo[];
+  /** Abmelde-Angabe des Newsletters (leer, wenn keine) */
+  listUnsubscribe: string;
+  unsubscribePost: boolean;
+  unsubscribed: boolean;
 }
 
 export interface Contact {

@@ -18,6 +18,8 @@ interface Props {
   onLoadImages: () => void;
   onUntrustImages: () => void;
   onReply: () => void;
+  onReplyAll: () => void;
+  onDelete: () => void;
   onForward: () => void;
   onFlash: (msg: string) => void;
   onRestore: () => void;
@@ -129,6 +131,8 @@ function HtmlBody({ html, onMailto }: { html: string; onMailto: (to: string) => 
 export function Reader(p: Props) {
   const d = p.detail;
   const [contact, setContact] = useState<string | null | undefined>(undefined);
+  const [unsubState, setUnsubState] = useState<"idle" | "busy" | "done">("idle");
+  useEffect(() => setUnsubState("idle"), [d?.id]);
 
   useEffect(() => {
     setContact(undefined);
@@ -169,6 +173,55 @@ export function Reader(p: Props) {
 
   const saved = contact === "saved" || contact === "google";
   const isDraft = p.folder?.role === "drafts";
+
+  // "Allen antworten" nur, wenn die Mail an mehrere ging
+  const own = (p.account?.email ?? "").toLowerCase();
+  const others = [d.toText, d.ccText]
+    .join(", ")
+    .split(/[,;]/)
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.includes("@") && !s.includes(own));
+  const manyRecipients = others.length > 0 && !isOutgoingRole(p.folder?.role);
+
+  // Newsletter abmelden: Angabe im Kopf der Mail, sonst ein Abmelde-Link im Text (nie im Spam-Ordner)
+  const unsub: { kind: "header" } | { kind: "link"; url: string } | null = (() => {
+    if (p.folder?.role === "junk" || isOutgoingRole(p.folder?.role)) return null;
+    if (/<(https?:|mailto:)/i.test(d.listUnsubscribe ?? "")) return { kind: "header" };
+    if (!d.bodyHtml) return null;
+    const doc = new DOMParser().parseFromString(d.bodyHtml, "text/html");
+    const link = Array.from(doc.querySelectorAll("a[href]")).find(
+      (a) => /abmeld|abbestell|austragen|unsubscribe|opt[- ]?out|newsletter.*(kündig|beenden)/i.test(a.textContent ?? "") && /^https?:/i.test(a.getAttribute("href") ?? ""),
+    );
+    return link ? { kind: "link", url: link.getAttribute("href")! } : null;
+  })();
+
+  const doUnsubscribe = async () => {
+    if (!unsub) return;
+    const who = senderLabel(d.fromName, d.fromAddr);
+    if (!window.confirm(`Vom Newsletter von „${who}“ abmelden?`)) return;
+    setUnsubState("busy");
+    try {
+      if (unsub.kind === "link") {
+        await api.openUrl(unsub.url);
+        await api.markUnsubscribed(d.id);
+        p.onFlash("Die Abmeldeseite wurde im Browser geöffnet. Bitte dort die Abmeldung bestätigen.");
+      } else {
+        const r = await api.unsubscribe(d.id);
+        if (r.method === "browser" && r.url) {
+          await api.openUrl(r.url);
+          p.onFlash("Die Abmeldeseite wurde im Browser geöffnet. Bitte dort die Abmeldung bestätigen.");
+        } else if (r.method === "mail") {
+          p.onFlash(`Abmelde-Mail an ${r.to} gesendet.`);
+        } else {
+          p.onFlash(`Von „${who}“ abgemeldet.`);
+        }
+      }
+      setUnsubState("done");
+    } catch (e) {
+      setUnsubState("idle");
+      p.onFlash(String(e));
+    }
+  };
   const outgoing = isOutgoingRole(p.folder?.role);
   const addContact = async () => {
     try {
@@ -229,6 +282,24 @@ export function Reader(p: Props) {
           </div>
         </div>
 
+        {unsub && !d.unsubscribed && unsubState !== "done" && (
+          <div className="notice info">
+            <span>
+              Newsletter von <b>{senderLabel(d.fromName, d.fromAddr)}</b>
+            </span>
+            <button className="primary-btn small" onClick={doUnsubscribe} disabled={unsubState === "busy"}>
+              {unsubState === "busy" ? "Wird abgemeldet …" : "Abmelden"}
+            </button>
+          </div>
+        )}
+        {(d.unsubscribed || unsubState === "done") && unsub && (
+          <div className="notice">
+            Von diesem Newsletter abgemeldet. Es kann ein paar Tage dauern, bis keine Mails mehr kommen.
+            <button className="link-btn" onClick={p.onDelete}>
+              <Icon name="trash" size={14} /> Diese Mail löschen
+            </button>
+          </div>
+        )}
         {d.hidden === 1 && (
           <div className="notice">
             Diese Mail hast du in der App gelöscht. Am Server ist sie unverändert vorhanden.
@@ -250,6 +321,11 @@ export function Reader(p: Props) {
           <button className="ghost-btn" onClick={p.onReply}>
             <Icon name="reply" size={15} /> Antworten
           </button>
+          {manyRecipients && (
+            <button className="ghost-btn" onClick={p.onReplyAll} title="Allen antworten (Strg+Umschalt+R)">
+              <Icon name="replyAll" size={15} /> Allen antworten
+            </button>
+          )}
           <button className="ghost-btn" onClick={p.onForward}>
             <Icon name="forward" size={15} /> Weiterleiten
           </button>

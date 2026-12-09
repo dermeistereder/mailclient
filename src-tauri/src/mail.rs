@@ -152,6 +152,8 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
                 has_attachments: false,
                 body_loaded: full,
                 attachments_json: "[]".into(),
+                list_unsubscribe: String::new(),
+                unsubscribe_post: false,
             },
             from: vec![],
             to: vec![],
@@ -192,6 +194,14 @@ pub fn parse(raw: &[u8], uid: u32, fallback_date: i64, seen: bool, flagged: bool
             body_html,
             has_attachments: if full { !visible_attachments(&m).is_empty() } else { m.attachment_count() > 0 || header_says_mixed(&m) },
             body_loaded: full,
+            list_unsubscribe: m
+                .header_raw("List-Unsubscribe")
+                .map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+                .unwrap_or_default(),
+            unsubscribe_post: m
+                .header_raw("List-Unsubscribe-Post")
+                .map(|v| v.to_ascii_lowercase().contains("one-click"))
+                .unwrap_or(false),
             attachments_json: if full {
                 serde_json::to_string(&visible_attachments(&m)).unwrap_or_else(|_| "[]".into())
             } else {
@@ -311,6 +321,15 @@ mod tests {
         let p = parse(raw, 1, 0, false, false, true);
         assert!(p.msg.has_attachments);
         assert!(p.msg.attachments_json.contains("Angebot 2026.pdf"));
+    }
+
+    #[test]
+    fn reads_list_unsubscribe() {
+        let raw = b"From: News <news@shop.example>\r\nTo: a@b.at\r\nSubject: Angebote\r\nList-Unsubscribe: <mailto:abmelden@shop.example?subject=unsubscribe>,\r\n <https://shop.example/u/123>\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\n\r\nHallo";
+        let p = parse(raw, 1, 0, false, false, true);
+        assert!(p.msg.list_unsubscribe.contains("mailto:abmelden@shop.example"));
+        assert!(p.msg.list_unsubscribe.contains("https://shop.example/u/123"));
+        assert!(p.msg.unsubscribe_post);
     }
 
     #[test]

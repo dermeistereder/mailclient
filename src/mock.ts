@@ -99,6 +99,9 @@ let messages: MessageDetail[] = raw.map(([acc, fromName, fromAddr, hoursAgo, see
   hasRemoteImages: false,
   remoteTrusted: false,
   attachments: [] as AttachmentInfo[],
+  listUnsubscribe: "",
+  unsubscribePost: false,
+  unsubscribed: false,
 }));
 // Beispiel mit Anhängen
 messages[0].attachments = [
@@ -126,6 +129,11 @@ const contacts: Contact[] = [
 ];
 
 const trustedSenders = new Set<string>();
+// Newsletter mit Abmelde-Angabe
+messages[9].listUnsubscribe = "<https://forum.example/abmelden?u=1>";
+messages[9].unsubscribePost = true;
+// Mehrere Empfänger, damit "Allen antworten" erscheint
+messages[5].ccText = "Kassier <kassa@dein-verein.at>, Schriftführerin <schrift@dein-verein.at>";
 // Newsletter mit externem Bild
 messages[3].bodyHtml =
   '<p>Neue Bestellung #1048</p><img src="https://example.com/banner.png" alt="Banner" width="300" height="80"><p>2 Artikel, Versand nach Linz.</p>';
@@ -249,6 +257,16 @@ export const mockApi: Api = {
     messages.find((x) => x.id === id)!.attachments.map((a) => ({ path: `C:/Temp/${a.name}`, name: a.name, size: a.size })),
   pickFiles: async () => [{ path: "C:/Users/Stephan/Documents/Angebot 2026-118.pdf", name: "Angebot 2026-118.pdf", size: 238400 }],
   onFileDrop: async () => () => {},
+  unsubscribe: async (id) => {
+    await wait(700);
+    const m = messages.find((x) => x.id === id)!;
+    messages.filter((x) => x.fromAddr === m.fromAddr).forEach((x) => (x.unsubscribed = true));
+    return { method: "oneclick" as const };
+  },
+  markUnsubscribed: async (id) => {
+    const m = messages.find((x) => x.id === id)!;
+    messages.filter((x) => x.fromAddr === m.fromAddr).forEach((x) => (x.unsubscribed = true));
+  },
   restoreMessages: async (ids) => {
     for (const id of ids) messages.find((x) => x.id === id)!.hidden = 0;
   },

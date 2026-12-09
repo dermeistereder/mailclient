@@ -11,7 +11,7 @@ https://github.com/dermeistereder/mailclient/releases/latest
 Dort unter „Assets“ die Datei mit der Endung `-setup.exe` herunterladen und ausführen. Ein GitHub-Konto ist nicht nötig.
 Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten, Mails und Einstellungen bleiben bei Updates erhalten.
 
-## Was er kann (Version 0.7)
+## Was er kann (Version 0.8)
 
 - **Alle Eingänge:** die Posteingänge aller Konten in einer Liste, nach Datum sortiert. Keine Gruppierung nach Unterhaltung oder Absender.
 - **Suche über alle Postfächer:** Volltextsuche in Betreff, Absender, Empfängern und Text. Wortanfänge reichen („rech“ findet „Rechnung“).
@@ -31,6 +31,8 @@ Danach meldet die App neue Versionen selbst („Jetzt aktualisieren“). Konten,
 - **Bilder pro Absender:** Einmal „Bilder laden“ gedrückt, werden Bilder dieses Absenders künftig immer angezeigt (rückgängig mit „Nicht mehr automatisch laden“).
 - **Eigenes Fenster:** Doppelklick auf eine Mail öffnet sie in einem eigenen Fenster (mehrere gleichzeitig möglich, Esc schließt).
 - **Links erkennen:** Webadressen (auch „www.“), E-Mail-Adressen und Telefonnummern im Text werden automatisch anklickbar.
+- **Newsletter abmelden:** Bei Newslettern erscheint oben „Abmelden“. MeisterMail nutzt die Abmelde-Angabe des Absenders (Ein-Klick, Abmelde-Mail oder Abmeldeseite). Im Spam-Ordner wird das bewusst nicht angeboten.
+- **Allen antworten** als eigener Knopf, sobald eine Mail an mehrere Personen ging.
 - **Spaltenbreiten** per Maus verstellbar (Doppelklick setzt zurück). Die App merkt sie sich.
 - **Datenschutz:** Externe Bilder in Mails (oft Tracking-Pixel) werden blockiert, bis man sie lädt. Skripte in Mails werden nie ausgeführt. Passwörter liegen in der Windows-Anmeldeinformationsverwaltung.
 - **Neue Mails sofort:** MeisterMail hält zu jedem Posteingang eine Verbindung offen, der Server meldet neue Mails innerhalb von Sekunden. Zusätzlich Abgleich aller Ordner beim Start, alle 5 Minuten und auf Knopfdruck.

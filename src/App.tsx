@@ -633,6 +633,8 @@ export default function App() {
           }}
           onReply={() => reply(false)}
           onForward={forward}
+          onReplyAll={() => reply(true)}
+          onDelete={() => detail && del([detail.id])}
           onFlash={flash}
           onRestore={() => detail && restore([detail.id])}
           onContinueDraft={continueDraft}
